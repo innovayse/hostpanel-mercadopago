@@ -8,7 +8,7 @@ public sealed partial class MercadoPagoRequestIdsTests
 {
     /// <summary>
     /// The key of refund <c>refund-1</c> of payment <c>1234567890</c> for 400 minor units, pinned so the format cannot
-    /// change unnoticed.
+    /// change without a test failing.
     /// </summary>
     private const string PinnedKey = "r9H1HSvmr_OEY0Yvwssah4N4XL5c9bIBDU1UpxkUIsw";
 
@@ -52,21 +52,55 @@ public sealed partial class MercadoPagoRequestIdsTests
     [Fact]
     public void ForRefund_DoesNotCutTheRefundId()
     {
-        var prefix = new string('a', 64);
+        var prefix = new string('a', MercadoPagoRequestIds.MaxRefundIdLength - 1);
 
         Assert.NotEqual(
             MercadoPagoRequestIds.ForRefund("1", prefix + "1", 1),
             MercadoPagoRequestIds.ForRefund("1", prefix + "2", 1));
     }
 
-    /// <summary>A blank refund id would protect nothing and is refused.</summary>
+    /// <summary>
+    /// A refund id that is not one stable visible ASCII token of at most 64 characters would protect nothing and is
+    /// refused: empty, blank, with a space, a line break, a tab, a non ASCII letter, or too long.
+    /// </summary>
     /// <param name="refundId">The refund id.</param>
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
-    public void ForRefund_RefusesABlankRefundId(string refundId)
+    [InlineData("refund 1")]
+    [InlineData("refund\n1")]
+    [InlineData("refund\r1")]
+    [InlineData("refund\t1")]
+    [InlineData("refund-\u00e9")]
+    [InlineData("refund-\u0436")]
+    public void ForRefund_RefusesARefundIdThatIsNotOneVisibleAsciiToken(string refundId)
     {
         Assert.Throws<ArgumentException>(() => MercadoPagoRequestIds.ForRefund("1234567890", refundId, 400));
+        Assert.Throws<ArgumentException>(() => MercadoPagoRequestIds.EnsureRefundId(refundId));
+    }
+
+    /// <summary>A missing refund id is refused.</summary>
+    [Fact]
+    public void EnsureRefundId_RefusesNull()
+    {
+        Assert.Throws<ArgumentException>(() => MercadoPagoRequestIds.EnsureRefundId(null));
+    }
+
+    /// <summary>A refund id of 65 characters is refused and one of 64 is accepted.</summary>
+    [Fact]
+    public void EnsureRefundId_RefusesMoreThan64Characters()
+    {
+        MercadoPagoRequestIds.EnsureRefundId(new string('a', MercadoPagoRequestIds.MaxRefundIdLength));
+
+        Assert.Throws<ArgumentException>(
+            () => MercadoPagoRequestIds.EnsureRefundId(new string('a', MercadoPagoRequestIds.MaxRefundIdLength + 1)));
+    }
+
+    /// <summary>The ends of visible ASCII are accepted.</summary>
+    [Fact]
+    public void EnsureRefundId_AcceptsTheWholeVisibleAsciiRange()
+    {
+        MercadoPagoRequestIds.EnsureRefundId("!~Az09-_.:/");
     }
 
     /// <summary>

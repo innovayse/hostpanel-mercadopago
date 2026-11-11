@@ -5,26 +5,47 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application.Interfaces;
 
 /// <summary>
 /// The calls this plugin makes to Mercado Pago. The application layer depends on this port, never on the HTTP client
-/// behind it.
+/// behind it, so the details of the vendor's HTTP API stay in the infrastructure layer.
 /// </summary>
 internal interface IMercadoPagoApi
 {
+    /// <summary>Reads the account the access token of this client belongs to.</summary>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The account.</returns>
+    Task<MercadoPagoAccount> ReadAccountAsync(CancellationToken ct);
+
     /// <summary>
-    /// Creates a checkout preference for one amount. Mercado Pago answers with the preference id and the hosted
-    /// checkout page to send the payer to.
+    /// Creates a checkout preference for one amount that stops being payable after a fixed time. Mercado Pago answers
+    /// with the preference id and the hosted checkout page to send the payer to.
     /// </summary>
     /// <param name="instruction">The payment to start; its order number becomes the external reference.</param>
     /// <param name="currency">The currency to charge in.</param>
+    /// <param name="createdAt">The moment the preference is created, from which its lifetime runs.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The created preference.</returns>
     Task<MercadoPagoPreference> CreatePreferenceAsync(
-        PaymentInstruction instruction, MercadoPagoCurrency currency, CancellationToken ct);
+        PaymentInstruction instruction,
+        MercadoPagoCurrency currency,
+        DateTimeOffset createdAt,
+        CancellationToken ct);
+
+    /// <summary>Lists the checkout preferences made for an order, from the one page the search returns.</summary>
+    /// <param name="externalReference">The reference the plugin gave the order when it created the preference.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The preferences; empty when none is found.</returns>
+    Task<IReadOnlyList<MercadoPagoPreference>> FindPreferencesAsync(string externalReference, CancellationToken ct);
 
     /// <summary>Lists the payments made for an order, newest first, from the one page the search returns.</summary>
     /// <param name="externalReference">The reference the plugin gave the order when it created the preference.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The payments; empty when the payer has not paid yet.</returns>
     Task<IReadOnlyList<MercadoPagoPayment>> FindPaymentsAsync(string externalReference, CancellationToken ct);
+
+    /// <summary>Lists the refunds already made against a payment.</summary>
+    /// <param name="paymentId">The Mercado Pago payment id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The refunds, each with its id, status and amount.</returns>
+    Task<IReadOnlyList<MercadoPagoRefund>> FindRefundsAsync(string paymentId, CancellationToken ct);
 
     /// <summary>Refunds part of a payment.</summary>
     /// <param name="paymentId">The Mercado Pago payment id.</param>
@@ -36,5 +57,9 @@ internal interface IMercadoPagoApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The refund.</returns>
     Task<MercadoPagoRefund> CreateRefundAsync(
-        string paymentId, MercadoPagoCurrency currency, long amountMinor, string idempotencyKey, CancellationToken ct);
+        string paymentId,
+        MercadoPagoCurrency currency,
+        long amountMinor,
+        string idempotencyKey,
+        CancellationToken ct);
 }

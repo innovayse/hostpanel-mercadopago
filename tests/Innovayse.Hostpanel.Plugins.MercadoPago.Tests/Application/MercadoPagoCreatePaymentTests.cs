@@ -5,6 +5,7 @@ using Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
+using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Application;
 
@@ -18,20 +19,6 @@ public sealed class MercadoPagoCreatePaymentTests
     private static readonly PaymentInstruction Instruction =
         new(MercadoPagoSamples.OrderReference, 1050, ReturnUrl, "Hosting, one month", "en");
 
-    /// <summary>Builds a harness whose preferences endpoint answers with a created preference.</summary>
-    /// <param name="overrides">Settings to replace.</param>
-    /// <returns>The harness.</returns>
-    private static GatewayHarness HarnessWithPreference(IReadOnlyDictionary<string, string?>? overrides = null)
-    {
-        var harness = new GatewayHarness(overrides);
-        harness.Handler.Reply(
-            HttpMethod.Post,
-            MercadoPagoSamples.PreferencesPath,
-            HttpStatusCode.Created,
-            MercadoPagoSamples.Preference());
-        return harness;
-    }
-
     /// <summary>
     /// A payment creates one preference and hands the host the order number and the Mercado Pago checkout address.
     /// </summary>
@@ -39,7 +26,7 @@ public sealed class MercadoPagoCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_CreatesAPreferenceAndReturnsTheCheckoutAddress()
     {
-        var harness = HarnessWithPreference();
+        var harness = new GatewayHarness().PreferenceCreated();
 
         var session = await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
 
@@ -48,19 +35,19 @@ public sealed class MercadoPagoCreatePaymentTests
         var sent = Assert.Single(harness.Handler.Requests);
         Assert.Equal(HttpMethod.Post, sent.Method);
         Assert.Equal("api.mercadopago.com", sent.Host);
-        Assert.Equal("Bearer " + GatewayHarness.TestToken, sent.Headers["Authorization"]);
-        Assert.False(sent.Headers.ContainsKey("X-Idempotency-Key"));
+        Assert.Equal(GatewayHarness.TestAuthorization, sent.Headers["Authorization"]);
+        Assert.False(sent.Headers.ContainsKey(MercadoPagoSamples.IdempotencyHeader));
     }
 
     /// <summary>
     /// The preference carries one item for the exact amount as a decimal, the order number as the reference and the
-    /// return address.
+    /// return address the payer comes back to.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
     public async Task CreatePaymentAsync_SendsTheItemTheReferenceAndTheReturnAddress()
     {
-        var harness = HarnessWithPreference();
+        var harness = new GatewayHarness().PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
 
@@ -79,12 +66,30 @@ public sealed class MercadoPagoCreatePaymentTests
         Assert.Equal(ReturnUrl, backUrls.GetProperty("failure").GetString());
     }
 
+    /// <summary>
+    /// The checkout page expires seven days after it is made, dated by the clock, so an order nobody pays can end.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_GivesThePreferenceAnExpirySevenDaysAhead()
+    {
+        var harness = new GatewayHarness().PreferenceCreated();
+
+        await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(harness.Handler.Requests.Single().Body);
+        var root = body.RootElement;
+        Assert.True(root.GetProperty("expires").GetBoolean());
+        Assert.Equal("2026-11-12T10:00:00.000+00:00", root.GetProperty("expiration_date_from").GetString());
+        Assert.Equal(MercadoPagoSamples.FutureExpiry, root.GetProperty("expiration_date_to").GetString());
+    }
+
     /// <summary>Without a description the item is titled with the order number.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
     public async Task CreatePaymentAsync_TitlesTheItemWithTheOrderNumber_WhenThereIsNoDescription()
     {
-        var harness = HarnessWithPreference();
+        var harness = new GatewayHarness().PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(Instruction with { Description = " " }, CancellationToken.None);
 
@@ -98,7 +103,7 @@ public sealed class MercadoPagoCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_CutsALongDescription()
     {
-        var harness = HarnessWithPreference();
+        var harness = new GatewayHarness().PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(
             Instruction with { Description = new string('x', 600) }, CancellationToken.None);
@@ -112,8 +117,7 @@ public sealed class MercadoPagoCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_ChargesWholeAmounts_InACurrencyWithoutDecimals()
     {
-        var harness = HarnessWithPreference(
-            new Dictionary<string, string?> { [MercadoPagoConfigKeys.Currency] = "CLP" });
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Currency, "CLP").PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(Instruction with { AmountMinor = 1050 }, CancellationToken.None);
 
@@ -123,16 +127,20 @@ public sealed class MercadoPagoCreatePaymentTests
         Assert.Equal(1050m, item.GetProperty("unit_price").GetDecimal());
     }
 
-    /// <summary>In live mode the production token authorises the call.</summary>
+    /// <summary>
+    /// In live mode the production token authorises the call, and the account is not read: a live token needs no proof
+    /// of a test user.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
     public async Task CreatePaymentAsync_InLiveMode_UsesTheProductionToken()
     {
-        var harness = HarnessWithPreference(new Dictionary<string, string?> { [MercadoPagoConfigKeys.Mode] = "live" });
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, "live").PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
 
-        Assert.Equal("Bearer " + GatewayHarness.LiveToken, harness.Handler.Requests.Single().Headers["Authorization"]);
+        var sent = Assert.Single(harness.Handler.Requests);
+        Assert.Equal(GatewayHarness.LiveAuthorization, sent.Headers["Authorization"]);
     }
 
     /// <summary>A checkout address that is not Mercado Pago's own is never handed to the host.</summary>
@@ -198,26 +206,39 @@ public sealed class MercadoPagoCreatePaymentTests
         Assert.Empty(harness.Handler.Requests);
     }
 
-    /// <summary>
-    /// A blank order number or an amount that is not positive is refused before Mercado Pago is called.
-    /// </summary>
+    /// <summary>A blank order number is refused before Mercado Pago is called.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreatePaymentAsync_RefusesABlankOrderNumberAndANonPositiveAmount()
+    public async Task CreatePaymentAsync_RefusesABlankOrderNumber()
     {
         var harness = new GatewayHarness();
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => harness.Gateway.CreatePaymentAsync(Instruction with { OrderNumber = " " }, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>An amount that is not positive is refused before Mercado Pago is called.</summary>
+    /// <param name="amountMinor">The amount in minor units.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task CreatePaymentAsync_RefusesAnAmountThatIsNotPositive(long amountMinor)
+    {
+        var harness = new GatewayHarness();
+
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => harness.Gateway.CreatePaymentAsync(Instruction with { AmountMinor = 0 }, CancellationToken.None));
+            () => harness.Gateway.CreatePaymentAsync(
+                Instruction with { AmountMinor = amountMinor }, CancellationToken.None));
 
         Assert.Empty(harness.Handler.Requests);
     }
 
     /// <summary>
     /// A refusal by Mercado Pago is raised with its status and code, and neither the token nor the vendor's message
-    /// appears anywhere.
+    /// appears in the exception or in the one warning that is written.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -228,19 +249,72 @@ public sealed class MercadoPagoCreatePaymentTests
             HttpMethod.Post,
             MercadoPagoSamples.PreferencesPath,
             HttpStatusCode.Unauthorized,
-            MercadoPagoSamples.Error("unauthorized"));
+            MercadoPagoSamples.Error("unauthorized"),
+            "req-3");
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
 
-        Assert.Equal(MercadoPagoFailureKind.Refused, ex.Kind);
+        Assert.Equal(MercadoPagoFailureKind.Unauthorized, ex.Kind);
         Assert.Equal(HttpStatusCode.Unauthorized, ex.HttpStatus);
         Assert.Equal("unauthorized", ex.ErrorCode);
         Assert.DoesNotContain(GatewayHarness.TestToken, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("secret detail", ex.ToString(), StringComparison.Ordinal);
-        Assert.All(
-            harness.Logger.Entries,
-            entry => Assert.DoesNotContain(GatewayHarness.TestToken, entry.Message, StringComparison.Ordinal));
+        var warning = harness.Logger.SingleMessage(LogLevel.Warning);
+        Assert.Contains(
+            "create preference answered HTTP 401 unauthorized (request id req-3)", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(GatewayHarness.TestToken, warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret detail", warning, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// An error code that is a long text, or holds a line break that could forge a log line, is dropped: neither the
+    /// exception nor the warning carries it.
+    /// </summary>
+    /// <param name="code">The error code as it is written inside the JSON text.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("bad\\nINFO Mercado Pago forged line")]
+    [InlineData("bad\\r\\nINFO")]
+    [InlineData("bad request")]
+    public async Task CreatePaymentAsync_DropsAnErrorCodeThatIsNotAShortIdentifier(string code)
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post,
+            MercadoPagoSamples.PreferencesPath,
+            HttpStatusCode.BadRequest,
+            MercadoPagoSamples.Error(code));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Null(ex.ErrorCode);
+        Assert.Equal("Mercado Pago create preference failed: HTTP 400.", ex.Message);
+        var warning = harness.Logger.SingleMessage(LogLevel.Warning);
+        Assert.DoesNotContain("bad", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", warning, StringComparison.Ordinal);
+    }
+
+    /// <summary>An error code longer than 64 characters is dropped, not cut: it is not an identifier.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_DropsAnErrorCodeLongerThanTheLimit()
+    {
+        var code = new string('a', 65);
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post,
+            MercadoPagoSamples.PreferencesPath,
+            HttpStatusCode.BadRequest,
+            MercadoPagoSamples.Error(code));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Null(ex.ErrorCode);
+        Assert.DoesNotContain(code, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(code[..32], harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -250,7 +324,7 @@ public sealed class MercadoPagoCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_KeepsACancellationACancellation()
     {
-        var harness = HarnessWithPreference();
+        var harness = new GatewayHarness().PreferenceCreated();
         using var cancelled = new CancellationTokenSource();
         await cancelled.CancelAsync();
 

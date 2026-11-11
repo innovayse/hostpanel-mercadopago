@@ -20,8 +20,7 @@ internal static class MercadoPagoJson
         return element switch
         {
             { ValueKind: JsonValueKind.String } text => text.GetString(),
-            { ValueKind: JsonValueKind.Number } number when number.TryGetInt64(out var id)
-                => id.ToString(CultureInfo.InvariantCulture),
+            { ValueKind: JsonValueKind.Number } number => WholeNumber(number),
             _ => null,
         };
     }
@@ -36,5 +35,13 @@ internal static class MercadoPagoJson
         return element is { ValueKind: JsonValueKind.Number } number && number.TryGetDecimal(out var amount)
             ? amount
             : null;
+    }
+
+    /// <summary>Writes a JSON number as the text of its whole value.</summary>
+    /// <param name="number">The number member.</param>
+    /// <returns>The value as text, or <see langword="null"/> when it is not a whole number that fits 64 bits.</returns>
+    private static string? WholeNumber(JsonElement number)
+    {
+        return number.TryGetInt64(out var id) ? id.ToString(CultureInfo.InvariantCulture) : null;
     }
 }

@@ -65,7 +65,7 @@ public sealed partial class PluginListingTests
     /// <summary>
     /// Every image in the screenshots folder, the cover included, is a real WebP inside the marketplace limits at the
     /// listing size of 1600 by 1000 pixels, there are at most ten, and each has its editable SVG source in the design
-    /// folder.
+    /// folder of the repository.
     /// </summary>
     [Fact]
     public void Screenshots_AreWithinTheMarketplaceLimitsAndHaveSources()

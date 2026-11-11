@@ -14,28 +14,33 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Application;
 /// </summary>
 public sealed class MercadoPagoRefundTests
 {
-    /// <summary>The header that carries the idempotency key.</summary>
-    private const string KeyHeader = "X-Idempotency-Key";
-
     /// <summary>The key of refund <c>refund-1</c> of the sample payment for 400 minor units.</summary>
     private const string FirstKey = "r9H1HSvmr_OEY0Yvwssah4N4XL5c9bIBDU1UpxkUIsw";
+
+    /// <summary>The id of an earlier refund of the sample payment, which a retry must answer.</summary>
+    private const string EarlierRefundId = "555000111";
 
     /// <summary>A refund of 4.00 with nothing refunded before it.</summary>
     private static readonly RefundInstruction First =
         new(MercadoPagoSamples.OrderReference, 400, "refund-1", AlreadyRefundedMinor: 0);
 
     /// <summary>
-    /// Builds a harness whose payment search answers with the given payments and whose refund endpoint accepts a
-    /// refund.
+    /// Builds a harness whose search answers with the given payments and whose refund endpoint accepts a refund.
     /// </summary>
     /// <param name="payments">The payments, as JSON objects; the paid sample payment when none is given.</param>
     /// <returns>The harness.</returns>
     private static GatewayHarness HarnessWith(params string[] payments)
     {
-        var harness = HarnessWithoutRefundEndpoint(payments);
-        harness.Handler.Reply(
-            HttpMethod.Post, MercadoPagoSamples.RefundsPath, HttpStatusCode.Created, MercadoPagoSamples.Refund());
-        return harness;
+        return HarnessWithoutRefundEndpoint(payments).RefundCreated();
+    }
+
+    /// <summary>Builds a harness with no refund endpoint, so a refund that is sent fails the test loudly.</summary>
+    /// <param name="payments">The payments, as JSON objects; the paid sample payment when none is given.</param>
+    /// <returns>The harness.</returns>
+    private static GatewayHarness HarnessWithoutRefundEndpoint(params string[] payments)
+    {
+        string[] found = payments.Length == 0 ? [MercadoPagoSamples.Payment()] : payments;
+        return new GatewayHarness().Payments(found);
     }
 
     /// <summary>Reads the idempotency key of every refund the gateway sent, in order.</summary>
@@ -45,25 +50,13 @@ public sealed class MercadoPagoRefundTests
     {
         return harness.Handler.Requests
             .Where(r => r.Method == HttpMethod.Post)
-            .Select(r => r.Headers[KeyHeader])
+            .Select(r => r.Headers[MercadoPagoSamples.IdempotencyHeader])
             .ToList();
     }
 
-    /// <summary>Builds a harness with no refund endpoint, so a refund that is sent fails the test loudly.</summary>
-    /// <param name="payments">The payments, as JSON objects; the paid sample payment when none is given.</param>
-    /// <returns>The harness.</returns>
-    private static GatewayHarness HarnessWithoutRefundEndpoint(params string[] payments)
-    {
-        var harness = new GatewayHarness();
-        string[] found = payments.Length == 0 ? [MercadoPagoSamples.Payment()] : payments;
-        harness.Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, MercadoPagoSamples.Search(found));
-        return harness;
-    }
-
     /// <summary>
-    /// A refund reads the payment, then refunds the exact amount under a key made from the refund id, and answers the
-    /// refund id.
+    /// A refund reads the payment, then refunds the exact amount under a key made from the refund id, and answers with
+    /// the id of the refund Mercado Pago made.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -78,8 +71,8 @@ public sealed class MercadoPagoRefundTests
         var sent = harness.Handler.Requests[1];
         Assert.Equal(HttpMethod.Post, sent.Method);
         Assert.Equal(MercadoPagoSamples.RefundsPath, sent.Path);
-        Assert.Equal(FirstKey, sent.Headers[KeyHeader]);
-        Assert.Equal("Bearer " + GatewayHarness.TestToken, sent.Headers["Authorization"]);
+        Assert.Equal(FirstKey, sent.Headers[MercadoPagoSamples.IdempotencyHeader]);
+        Assert.Equal(GatewayHarness.TestAuthorization, sent.Headers["Authorization"]);
         using var body = JsonDocument.Parse(sent.Body);
         Assert.Equal(4.00m, body.RootElement.GetProperty("amount").GetDecimal());
     }
@@ -102,8 +95,48 @@ public sealed class MercadoPagoRefundTests
     }
 
     /// <summary>
-    /// The overload without a refund id always sends, under a new key each time, and does not look at the refunded
-    /// total.
+    /// A retry after a connection broke on the refund call carries the same key, so Mercado Pago returns the first
+    /// refund instead of making a second one.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_RetriedAfterATransportFailure_SendsTheSameKey()
+    {
+        var harness = HarnessWithoutRefundEndpoint();
+        harness.Handler.Fail(
+            HttpMethod.Post, MercadoPagoSamples.RefundsPath, new HttpRequestException("secret detail"));
+        harness.RefundCreated();
+
+        var failure = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+        var reference = await harness.Gateway.RefundAsync(First, CancellationToken.None);
+
+        Assert.Equal(MercadoPagoFailureKind.Transport, failure.Kind);
+        Assert.Equal(MercadoPagoSamples.RefundId, reference);
+        var keys = SentKeys(harness);
+        Assert.Equal(2, keys.Count);
+        Assert.Equal(keys[0], keys[1]);
+        Assert.Equal(FirstKey, keys[0]);
+    }
+
+    /// <summary>A timeout on the refund call is a transport failure that is raised and logged, not a refund.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_RaisesATimeoutOnTheRefundCall()
+    {
+        var harness = HarnessWithoutRefundEndpoint();
+        harness.Handler.Fail(HttpMethod.Post, MercadoPagoSamples.RefundsPath, new TaskCanceledException());
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
+        Assert.Contains(
+            "create refund timed out", harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The overload without a refund id always sends under a new key each time and ignores the refunded total.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -124,12 +157,7 @@ public sealed class MercadoPagoRefundTests
     [Fact]
     public async Task RefundAsync_AcceptsARefundThatIsBeingProcessed()
     {
-        var harness = HarnessWithoutRefundEndpoint();
-        harness.Handler.Reply(
-            HttpMethod.Post,
-            MercadoPagoSamples.RefundsPath,
-            HttpStatusCode.Created,
-            MercadoPagoSamples.Refund("in_process"));
+        var harness = HarnessWithoutRefundEndpoint().RefundCreated("in_process");
 
         var reference = await harness.Gateway.RefundAsync(First, CancellationToken.None);
 
@@ -138,7 +166,7 @@ public sealed class MercadoPagoRefundTests
 
     /// <summary>
     /// A refund that was rejected, cancelled or is in an unknown state is raised and never reported as done, with one
-    /// warning and no secret.
+    /// warning that names the payment and the state and no secret.
     /// </summary>
     /// <param name="status">The refund status word.</param>
     /// <param name="name">The name the warning shows for it.</param>
@@ -147,20 +175,19 @@ public sealed class MercadoPagoRefundTests
     [InlineData("rejected", "Rejected")]
     [InlineData("cancelled", "Cancelled")]
     [InlineData("something_new", "Unknown")]
+    [InlineData("APPROVED", "Unknown")]
     public async Task RefundAsync_RaisesWhenTheRefundDidNotHappen(string status, string name)
     {
-        var harness = HarnessWithoutRefundEndpoint();
-        harness.Handler.Reply(
-            HttpMethod.Post, MercadoPagoSamples.RefundsPath, HttpStatusCode.Created, MercadoPagoSamples.Refund(status));
+        var harness = HarnessWithoutRefundEndpoint().RefundCreated(status);
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
         Assert.Equal(MercadoPagoFailureKind.RefundNotDone, ex.Kind);
-        var warning = Assert.Single(harness.Logger.Entries);
-        Assert.Equal(LogLevel.Warning, warning.Level);
-        Assert.Contains(name, warning.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain(GatewayHarness.TestToken, warning.Message, StringComparison.Ordinal);
+        var warning = harness.Logger.SingleMessage(LogLevel.Warning);
+        Assert.Contains(MercadoPagoSamples.PaymentId, warning, StringComparison.Ordinal);
+        Assert.Contains($"ended with status {name}", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(GatewayHarness.TestToken, warning, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -181,45 +208,162 @@ public sealed class MercadoPagoRefundTests
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
         Assert.Equal(MercadoPagoFailureKind.RefundNotDone, ex.Kind);
+        Assert.Contains("ended with status", harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// When the refunded total already covers the amount, the refund happened earlier: nothing is sent and the payment
-    /// id answers.
+    /// When the refunded total already covers the amount, the refund happened earlier: nothing is sent, and the id of
+    /// that earlier refund, read from the refunds of the payment, answers instead of the payment id.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_WhenTheRefundedTotalCoversIt_SendsNothingAndAnswersThePaymentId()
+    public async Task RefundAsync_WhenTheRefundedTotalCoversIt_SendsNothingAndAnswersTheEarlierRefundId()
     {
-        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"));
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"))
+            .RefundsListed(MercadoPagoSamples.RefundEntry(EarlierRefundId));
 
         var reference = await harness.Gateway.RefundAsync(First, CancellationToken.None);
 
-        Assert.Equal(MercadoPagoSamples.PaymentId, reference);
+        Assert.Equal(EarlierRefundId, reference);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
-        var note = Assert.Single(harness.Logger.Entries);
-        Assert.Equal(LogLevel.Information, note.Level);
-        Assert.Contains("refund-1", note.Message, StringComparison.Ordinal);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Get, MercadoPagoSamples.RefundsPath));
+        var note = harness.Logger.SingleMessage(LogLevel.Information);
+        Assert.Contains("refund-1", note, StringComparison.Ordinal);
+        Assert.Contains(MercadoPagoSamples.PaymentId, note, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// A payment refunded in full is still found, so a retry of its refund is answered without a call.
+    /// A payment refunded in full is still found, so a retry of its refund is answered with the refund's own id and no
+    /// refund is sent.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_ForAFullyRefundedPayment_AnswersTheRetryWithoutACall()
+    public async Task RefundAsync_ForAFullyRefundedPayment_AnswersTheRetryWithTheEarlierRefundId()
     {
-        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment("refunded", refunded: "10.50"));
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment("refunded", refunded: "10.50"))
+            .RefundsListed(MercadoPagoSamples.RefundEntry(EarlierRefundId, amount: "10.50"));
 
         var reference = await harness.Gateway.RefundAsync(First with { AmountMinor = 1050 }, CancellationToken.None);
 
-        Assert.Equal(MercadoPagoSamples.PaymentId, reference);
+        Assert.Equal(EarlierRefundId, reference);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
     }
 
     /// <summary>
-    /// What the host had already recorded is subtracted: a second refund of the same amount is a new refund and is
-    /// sent.
+    /// Among the refunds of the payment only an accepted one of exactly the asked amount is the earlier refund: a
+    /// refund of another amount and a rejected one are passed over, and one that is still in process counts.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_FindsTheEarlierRefundByAmountAndStatus()
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "6.00"))
+            .RefundsListed(
+                MercadoPagoSamples.RefundEntry("1", amount: "2.00"),
+                MercadoPagoSamples.RefundEntry("2", "rejected", "4.00"),
+                MercadoPagoSamples.RefundEntry("3", "in_process", "4.00"));
+
+        var reference = await harness.Gateway.RefundAsync(First, CancellationToken.None);
+
+        Assert.Equal("3", reference);
+    }
+
+    /// <summary>
+    /// When no accepted refund of the amount is listed, the earlier refund cannot be named, so the call throws, sends
+    /// nothing and says why in one warning.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_WhenNoEarlierRefundMatches_ThrowsAndSendsNothing()
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"))
+            .RefundsListed(MercadoPagoSamples.RefundEntry("1", amount: "2.00"));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.RefundUnidentified, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+        var warning = harness.Logger.SingleMessage(LogLevel.Warning);
+        Assert.Contains("0 accepted refunds of 400", warning, StringComparison.Ordinal);
+        Assert.Contains("refund-1", warning, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// When two accepted refunds of the amount are listed, which one belongs to this retry is a guess, so the call
+    /// throws and sends nothing.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_WhenTwoEarlierRefundsMatch_ThrowsAndSendsNothing()
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "8.00"))
+            .RefundsListed(MercadoPagoSamples.RefundEntry("1"), MercadoPagoSamples.RefundEntry("2"));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First with { AlreadyRefundedMinor = 400 }, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.RefundUnidentified, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+        Assert.Contains(
+            "2 accepted refunds of 400", harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
+    }
+
+    /// <summary>A refund listed without an id cannot be named, so it is passed over like no refund at all.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_WhenTheEarlierRefundHasNoId_ThrowsAndSendsNothing()
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"))
+            .RefundsListed(MercadoPagoSamples.RefundEntry("null"));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.RefundUnidentified, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>A failure to list the refunds is raised and nothing is sent, so it is never read as a refund.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_WhenTheRefundsCannotBeListed_RaisesAndSendsNothing()
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"));
+        harness.Handler.Reply(
+            HttpMethod.Get,
+            MercadoPagoSamples.RefundsPath,
+            HttpStatusCode.ServiceUnavailable,
+            MercadoPagoSamples.Error());
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Unavailable, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>A refund list that is not an array is raised as an unexpected answer.</summary>
+    /// <param name="body">The body of the answer.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("null")]
+    [InlineData("<html>maintenance</html>")]
+    public async Task RefundAsync_WhenTheRefundListIsNotAnArray_RaisesAnUnexpectedAnswer(string body)
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"));
+        harness.Handler.Reply(HttpMethod.Get, MercadoPagoSamples.RefundsPath, HttpStatusCode.OK, body);
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>
+    /// What the host had already recorded is subtracted, so a second refund of the same amount is sent.
     /// </summary>
     /// <param name="refunded">The refunded total Mercado Pago reports.</param>
     /// <param name="alreadyRefundedMinor">What the host recorded before this refund.</param>
@@ -237,6 +381,7 @@ public sealed class MercadoPagoRefundTests
 
         Assert.Equal(MercadoPagoSamples.RefundId, reference);
         Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, MercadoPagoSamples.RefundsPath));
     }
 
     /// <summary>
@@ -275,43 +420,94 @@ public sealed class MercadoPagoRefundTests
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
     }
 
-    /// <summary>
-    /// An order with no payment, with two payments that took money, or paid in the other mode is not refunded.
-    /// </summary>
+    /// <summary>An order with no payment is not refunded.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_RefusesAnAmbiguousOrForeignPayment()
+    public async Task RefundAsync_RefusesAnOrderWithNoPayment()
     {
-        var none = new GatewayHarness();
-        none.Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, MercadoPagoSamples.Search());
-        var two = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(), MercadoPagoSamples.Payment(id: "1"));
-        var live = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(liveMode: "true"));
+        var harness = new GatewayHarness().Payments();
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => none.Gateway.RefundAsync(First, CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => two.Gateway.RefundAsync(First, CancellationToken.None));
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => live.Gateway.RefundAsync(First, CancellationToken.None));
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
     }
 
     /// <summary>
-    /// An amount that is not positive, a negative recorded total and a blank refund id are refused before Mercado Pago
-    /// is called.
+    /// An order with two payments that took money, with a refunded payment beside an approved one, or paid in the other
+    /// mode is not refunded: there is no single payment to aim at, or it is not this mode's.
     /// </summary>
+    /// <param name="scenario">The name of the scenario.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("two approved payments")]
+    [InlineData("an approved payment beside a refunded one")]
+    [InlineData("a production payment in test mode")]
+    public async Task RefundAsync_RefusesAnAmbiguousOrForeignPayment(string scenario)
+    {
+        var harness = scenario switch
+        {
+            "two approved payments" => HarnessWithoutRefundEndpoint(
+                MercadoPagoSamples.Payment(), MercadoPagoSamples.Payment(id: "1")),
+            "an approved payment beside a refunded one" => HarnessWithoutRefundEndpoint(
+                MercadoPagoSamples.Payment(), MercadoPagoSamples.Payment("refunded", id: "1", refunded: "10.50")),
+            "a production payment in test mode" => HarnessWithoutRefundEndpoint(
+                MercadoPagoSamples.Payment(liveMode: "true")),
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Not a scenario of this test."),
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.RefundAsync(First, CancellationToken.None));
+
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>An amount that is not positive is refused before Mercado Pago is called.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_RefusesBadInputBeforeAnyCall()
+    public async Task RefundAsync_RefusesAnAmountThatIsNotPositive()
     {
         var harness = new GatewayHarness();
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
             () => harness.Gateway.RefundAsync(First with { AmountMinor = 0 }, CancellationToken.None));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => harness.Gateway.RefundAsync(First with { AlreadyRefundedMinor = -1 }, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>The overload without a refund id refuses an amount that is not positive too.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_WithoutARefundId_RefusesAnAmountThatIsNotPositive()
+    {
+        var harness = new GatewayHarness();
+
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
             () => harness.Gateway.RefundAsync(MercadoPagoSamples.OrderReference, 0, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>A negative total recorded by the host is refused before Mercado Pago is called.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_RefusesANegativeRecordedTotal()
+    {
+        var harness = new GatewayHarness();
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => harness.Gateway.RefundAsync(First with { AlreadyRefundedMinor = -1 }, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>A blank order id is refused before Mercado Pago is called.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_RefusesABlankOrderId()
+    {
+        var harness = new GatewayHarness();
+
         await Assert.ThrowsAsync<ArgumentException>(
             () => harness.Gateway.RefundAsync(First with { GatewayOrderId = " " }, CancellationToken.None));
 
@@ -319,15 +515,21 @@ public sealed class MercadoPagoRefundTests
     }
 
     /// <summary>
-    /// A refund instruction with an empty or white space refund id is refused before any call, because the id is what
-    /// makes a retry safe.
+    /// A refund id that is empty, blank, with a space, a line break, a tab or a non ASCII character is refused before
+    /// any call, because the id is what makes a retry safe and must be one stable token.
     /// </summary>
     /// <param name="refundId">The refund id.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
-    public async Task RefundAsync_RefusesAnEmptyRefundId(string refundId)
+    [InlineData("refund 1")]
+    [InlineData("refund\n1")]
+    [InlineData("refund\r\n1")]
+    [InlineData("refund\t1")]
+    [InlineData("refund-é")]
+    [InlineData("refund-ж")]
+    public async Task RefundAsync_RefusesARefundIdThatIsNotOneVisibleAsciiToken(string refundId)
     {
         var harness = new GatewayHarness();
 
@@ -337,9 +539,35 @@ public sealed class MercadoPagoRefundTests
         Assert.Empty(harness.Handler.Requests);
     }
 
+    /// <summary>A refund id of 65 characters is refused before any call.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_RefusesARefundIdLongerThan64Characters()
+    {
+        var harness = new GatewayHarness();
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => harness.Gateway.RefundAsync(First with { RefundId = new string('a', 65) }, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>A refund id of exactly 64 visible ASCII characters is accepted.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_AcceptsARefundIdOf64Characters()
+    {
+        var harness = HarnessWith();
+
+        var reference = await harness.Gateway.RefundAsync(
+            First with { RefundId = new string('a', 64) }, CancellationToken.None);
+
+        Assert.Equal(MercadoPagoSamples.RefundId, reference);
+    }
+
     /// <summary>
-    /// A refusal by Mercado Pago is raised with its status and code, and neither the token nor its message appears in
-    /// it.
+    /// A refusal by Mercado Pago is raised with its status, code and request id, and neither the token nor its message
+    /// appears in the exception or in the one warning.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -356,12 +584,16 @@ public sealed class MercadoPagoRefundTests
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => harness.Gateway.RefundAsync(First, CancellationToken.None));
 
-        Assert.Equal(MercadoPagoFailureKind.Refused, ex.Kind);
+        Assert.Equal(MercadoPagoFailureKind.Rejected, ex.Kind);
         Assert.Equal(HttpStatusCode.BadRequest, ex.HttpStatus);
         Assert.Equal("bad_request", ex.ErrorCode);
         Assert.Equal("req-7", ex.RequestId);
         Assert.DoesNotContain(GatewayHarness.TestToken, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain("secret detail", ex.ToString(), StringComparison.Ordinal);
+        var warning = harness.Logger.SingleMessage(LogLevel.Warning);
+        Assert.Contains(
+            "create refund answered HTTP 400 bad_request (request id req-7)", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret detail", warning, StringComparison.Ordinal);
     }
 
     /// <summary>A currency with no decimals is refunded as a whole number.</summary>
@@ -369,14 +601,10 @@ public sealed class MercadoPagoRefundTests
     [Fact]
     public async Task RefundAsync_InACurrencyWithoutDecimals_SendsAWholeAmount()
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [MercadoPagoConfigKeys.Currency] = "CLP" });
-        harness.Handler.Reply(
-            HttpMethod.Get,
-            MercadoPagoSamples.SearchPath,
-            HttpStatusCode.OK,
-            MercadoPagoSamples.Search(MercadoPagoSamples.Payment(currency: "CLP", amount: "1050")));
-        harness.Handler.Reply(
-            HttpMethod.Post, MercadoPagoSamples.RefundsPath, HttpStatusCode.Created, MercadoPagoSamples.Refund());
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.Currency, "CLP")
+            .Payments(MercadoPagoSamples.Payment(currency: "CLP", amount: "1050"))
+            .RefundCreated();
 
         await harness.Gateway.RefundAsync(First with { AmountMinor = 1050 }, CancellationToken.None);
 

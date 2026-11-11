@@ -27,12 +27,13 @@ public sealed class MercadoPagoSettlementTests
         bool? liveMode = false,
         string? id = "1234567890")
     {
-        return new MercadoPagoPayment(id, status, reference, currency, amount, refunded, liveMode);
+        return new MercadoPagoPayment(
+            id, status, MercadoPagoStatusWords.ReadPayment(status), reference, currency, amount, refunded, liveMode);
     }
 
     /// <summary>
     /// An approved payment of the order, made with the credentials of the mode, is proof, with its amount in minor
-    /// units.
+    /// units and its currency.
     /// </summary>
     [Fact]
     public void TryCreate_ForAnApprovedPaymentOfTheOrder_BuildsTheProof()
@@ -121,10 +122,12 @@ public sealed class MercadoPagoSettlementTests
             MercadoPagoSettlement.TryCreate(Payment(reference: reference, id: id), Reference, MercadoPagoMode.Test));
     }
 
-    /// <summary>A currency the plugin does not know, or no currency, is no proof.</summary>
+    /// <summary>A currency the plugin does not know, one spelled in another case, or no currency is no proof.</summary>
     /// <param name="currency">The currency code.</param>
     [Theory]
     [InlineData("USD")]
+    [InlineData("ars")]
+    [InlineData(" ARS")]
     [InlineData("")]
     [InlineData(null)]
     public void TryCreate_RefusesAnUnknownCurrency(string? currency)
@@ -144,13 +147,14 @@ public sealed class MercadoPagoSettlementTests
             MercadoPagoSettlement.TryCreate(Payment(amount: decimal.MaxValue), Reference, MercadoPagoMode.Test));
     }
 
-    /// <summary>Only an approved or fully refunded payment took money.</summary>
+    /// <summary>Only an approved or fully refunded payment took money, and only in the exact words.</summary>
     [Fact]
     public void TookMoney_IsTrueOnlyForApprovedAndRefundedPayments()
     {
         Assert.True(MercadoPagoSettlement.TookMoney(Payment(status: "approved")));
         Assert.True(MercadoPagoSettlement.TookMoney(Payment(status: "refunded")));
         Assert.False(MercadoPagoSettlement.TookMoney(Payment(status: "pending")));
+        Assert.False(MercadoPagoSettlement.TookMoney(Payment(status: "APPROVED")));
         Assert.False(MercadoPagoSettlement.TookMoney(Payment(status: null)));
     }
 }

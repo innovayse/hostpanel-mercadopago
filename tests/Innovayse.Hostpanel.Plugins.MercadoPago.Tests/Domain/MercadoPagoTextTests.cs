@@ -35,4 +35,45 @@ public sealed class MercadoPagoTextTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => MercadoPagoText.Limit("text", maxLength));
     }
+
+    /// <summary>A short identifier of letters, digits, underscores and hyphens is kept as it is.</summary>
+    /// <param name="text">The text.</param>
+    [Theory]
+    [InlineData("bad_request")]
+    [InlineData("req-9")]
+    [InlineData("2d6a4f1e-0b33-4e4c-9a55-1f0f8a7c9d10")]
+    [InlineData("A")]
+    public void AsIdentifier_KeepsAShortIdentifier(string text)
+    {
+        Assert.Equal(text, MercadoPagoText.AsIdentifier(text));
+    }
+
+    /// <summary>
+    /// Anything that is not a short identifier is dropped whole: nothing, a line break that could forge a log line, a
+    /// space, a punctuation mark, a non ASCII letter.
+    /// </summary>
+    /// <param name="text">The text.</param>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("bad request")]
+    [InlineData("bad\nINFO forged line")]
+    [InlineData("bad\r\n")]
+    [InlineData("bad.request")]
+    [InlineData("<script>")]
+    [InlineData("caf\u00e9")]
+    public void AsIdentifier_DropsWhatIsNotAnIdentifier(string? text)
+    {
+        Assert.Null(MercadoPagoText.AsIdentifier(text));
+    }
+
+    /// <summary>The longest identifier is kept and one character more is dropped, not cut.</summary>
+    [Fact]
+    public void AsIdentifier_DropsATextLongerThanTheLimit()
+    {
+        var longest = new string('a', MercadoPagoText.MaxIdentifierLength);
+
+        Assert.Equal(longest, MercadoPagoText.AsIdentifier(longest));
+        Assert.Null(MercadoPagoText.AsIdentifier(longest + "a"));
+    }
 }

@@ -19,9 +19,9 @@ public sealed class MercadoPagoCurrenciesTests
     [InlineData("MXN", "484", 2)]
     [InlineData("PEN", "604", 2)]
     [InlineData("UYU", "858", 2)]
-    public void FromAlpha_FindsEachSupportedCurrency(string alpha, string numeric, int exponent)
+    public void FromSetting_FindsEachSupportedCurrency(string alpha, string numeric, int exponent)
     {
-        var currency = MercadoPagoCurrencies.FromAlpha(alpha);
+        var currency = MercadoPagoCurrencies.FromSetting(alpha);
 
         Assert.NotNull(currency);
         Assert.Equal(alpha, currency.Alpha);
@@ -29,11 +29,11 @@ public sealed class MercadoPagoCurrenciesTests
         Assert.Equal(exponent, currency.Exponent);
     }
 
-    /// <summary>The code is read in any case.</summary>
+    /// <summary>The operator's setting is read in any case.</summary>
     [Fact]
-    public void FromAlpha_IgnoresCase()
+    public void FromSetting_IgnoresCase()
     {
-        Assert.Equal("032", MercadoPagoCurrencies.FromAlpha("ars")?.Numeric);
+        Assert.Equal("032", MercadoPagoCurrencies.FromSetting("ars")?.Numeric);
     }
 
     /// <summary>A currency the plugin does not charge in, and a missing code, are unknown.</summary>
@@ -43,8 +43,30 @@ public sealed class MercadoPagoCurrenciesTests
     [InlineData("EUR")]
     [InlineData("")]
     [InlineData(null)]
-    public void FromAlpha_ReturnsNull_ForAnUnsupportedCurrency(string? alpha)
+    public void FromSetting_ReturnsNull_ForAnUnsupportedCurrency(string? alpha)
     {
-        Assert.Null(MercadoPagoCurrencies.FromAlpha(alpha));
+        Assert.Null(MercadoPagoCurrencies.FromSetting(alpha));
+    }
+
+    /// <summary>The vendor's currency code is matched exactly.</summary>
+    [Fact]
+    public void FromVendor_FindsTheExactCode()
+    {
+        Assert.Equal("032", MercadoPagoCurrencies.FromVendor("ARS")?.Numeric);
+    }
+
+    /// <summary>A code spelled in another case, with a space, or missing is not a currency the vendor stated.</summary>
+    /// <param name="alpha">The code.</param>
+    [Theory]
+    [InlineData("ars")]
+    [InlineData("Ars")]
+    [InlineData(" ARS")]
+    [InlineData("ARS ")]
+    [InlineData("USD")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void FromVendor_ReturnsNull_ForAnythingButTheExactCode(string? alpha)
+    {
+        Assert.Null(MercadoPagoCurrencies.FromVendor(alpha));
     }
 }

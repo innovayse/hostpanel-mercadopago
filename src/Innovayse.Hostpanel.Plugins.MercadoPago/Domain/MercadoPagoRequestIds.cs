@@ -8,14 +8,25 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 internal static class MercadoPagoRequestIds
 {
     /// <summary>
-    /// The separator between the fields that are hashed; none of them can contain a line break, so two different sets
-    /// never hash alike.
+    /// The most characters a host refund id has: the SDK promises opaque ASCII of at most 64 characters.
+    /// </summary>
+    public const int MaxRefundIdLength = 64;
+
+    /// <summary>
+    /// The separator between the fields that are hashed. The payment id and the amount are digits, and a refund id that
+    /// passed <see cref="EnsureRefundId"/> holds no line break, so two different sets never hash alike.
     /// </summary>
     private const char FieldSeparator = '\n';
 
+    /// <summary>The first printable ASCII character that is not a space.</summary>
+    private const char FirstVisibleAscii = '!';
+
+    /// <summary>The last printable ASCII character.</summary>
+    private const char LastVisibleAscii = '~';
+
     /// <summary>
-    /// Builds a key for one refund that cannot be retried. It is new on every call: two refunds of the same amount are
-    /// both legitimate.
+    /// Builds a key for one refund that cannot be retried. It is new on every call, because two refunds of the same
+    /// amount are both legitimate.
     /// </summary>
     /// <returns>The key, 43 characters of URL-safe base64.</returns>
     public static string ForRefund()
@@ -33,12 +44,31 @@ internal static class MercadoPagoRequestIds
     /// <param name="refundId">The host's refund id, opaque ASCII of at most 64 characters.</param>
     /// <param name="amountMinor">The amount in minor units.</param>
     /// <returns>The key, 43 characters of URL-safe base64.</returns>
-    /// <exception cref="ArgumentException"><paramref name="refundId"/> is null, empty or white space.</exception>
+    /// <exception cref="ArgumentException"><paramref name="refundId"/> is not a valid refund id.</exception>
     public static string ForRefund(string paymentId, string refundId, long amountMinor)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(refundId);
+        EnsureRefundId(refundId);
         var amount = amountMinor.ToString(CultureInfo.InvariantCulture);
         return Digest(string.Join(FieldSeparator, paymentId, refundId, amount));
+    }
+
+    /// <summary>
+    /// Refuses a refund id that is not what the host promises: empty, longer than
+    /// <see cref="MaxRefundIdLength"/>, or holding anything but visible ASCII (a space, a line break, a control
+    /// character or a non ASCII character). The id is what makes a retry safe, so one that cannot be trusted to be a
+    /// single stable token protects nothing.
+    /// </summary>
+    /// <param name="refundId">The host's refund id; may be <see langword="null"/>, which is refused.</param>
+    /// <exception cref="ArgumentException"><paramref name="refundId"/> is not a valid refund id.</exception>
+    public static void EnsureRefundId(string? refundId)
+    {
+        if (string.IsNullOrEmpty(refundId)
+            || refundId.Length > MaxRefundIdLength
+            || !refundId.All(c => c is >= FirstVisibleAscii and <= LastVisibleAscii))
+        {
+            throw new ArgumentException(
+                $"The refund id must be 1 to {MaxRefundIdLength} visible ASCII characters.", nameof(refundId));
+        }
     }
 
     /// <summary>Hashes a text to URL-safe base64 without padding.</summary>

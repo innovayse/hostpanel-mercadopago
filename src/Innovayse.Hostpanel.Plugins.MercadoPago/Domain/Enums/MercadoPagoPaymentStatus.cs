@@ -3,7 +3,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
 /// <summary>
 /// The status of a Mercado Pago payment (<c>pending</c>, <c>approved</c>, <c>authorized</c>, <c>in_process</c>,
 /// <c>in_mediation</c>, <c>rejected</c>, <c>cancelled</c>, <c>refunded</c>, <c>charged_back</c>). Read with
-/// <see cref="MercadoPagoWire.Parse{TEnum}"/>. Values start at 1.
+/// <see cref="MercadoPagoStatusWords.ReadPayment"/>. Values start at 1.
 /// </summary>
 internal enum MercadoPagoPaymentStatus
 {

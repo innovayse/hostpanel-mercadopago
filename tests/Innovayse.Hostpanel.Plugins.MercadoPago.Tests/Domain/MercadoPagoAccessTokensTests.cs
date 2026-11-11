@@ -8,7 +8,7 @@ public sealed class MercadoPagoAccessTokensTests
 {
     /// <summary>
     /// Only letters, digits and the punctuation of a bearer token pass; anything else is refused before a header is
-    /// built.
+    /// built, so the HTTP stack never sees it.
     /// </summary>
     /// <param name="token">The token.</param>
     /// <param name="expected">Whether it is well formed.</param>
@@ -25,7 +25,8 @@ public sealed class MercadoPagoAccessTokensTests
     }
 
     /// <summary>
-    /// The test mode takes test credentials and the access token of a test user, which looks like a production token.
+    /// The test mode takes test credentials and a token that looks like a production one; the second is proven a test
+    /// user's only by the account read, which is asked for separately.
     /// </summary>
     /// <param name="token">The token.</param>
     /// <param name="expected">Whether the test mode accepts it.</param>
@@ -61,6 +62,26 @@ public sealed class MercadoPagoAccessTokensTests
     {
         Assert.False(MercadoPagoAccessTokens.Suits(MercadoPagoMode.Test, "TEST-12 3"));
         Assert.False(MercadoPagoAccessTokens.Suits(MercadoPagoMode.Live, "APP_USR-12\n3"));
+    }
+
+    /// <summary>
+    /// Only a production-looking token in the test mode needs the account to prove it belongs to a test user: test
+    /// credentials never do, and neither does anything in the live mode.
+    /// </summary>
+    /// <param name="mode">The mode.</param>
+    /// <param name="token">The token.</param>
+    /// <param name="expected">Whether the account must be asked.</param>
+    [Theory]
+    [InlineData("Test", "APP_USR-123", true)]
+    [InlineData("Test", "TEST-123", false)]
+    [InlineData("Live", "APP_USR-123", false)]
+    [InlineData("Live", "TEST-123", false)]
+    public void NeedsAccountProof_IsTrueOnlyForAProductionLookingTokenInTestMode(
+        string mode,
+        string token,
+        bool expected)
+    {
+        Assert.Equal(expected, MercadoPagoAccessTokens.NeedsAccountProof(Enum.Parse<MercadoPagoMode>(mode), token));
     }
 
     /// <summary>A mode that is not defined suits nothing.</summary>

@@ -25,7 +25,7 @@ public sealed class MercadoPagoHostsTests
 
     /// <summary>
     /// A foreign host, a look-alike host, a clear-text address, an address with credentials and a missing one are
-    /// refused.
+    /// refused, and so is anything that merely contains the Mercado Pago name.
     /// </summary>
     /// <param name="url">The address.</param>
     [Theory]

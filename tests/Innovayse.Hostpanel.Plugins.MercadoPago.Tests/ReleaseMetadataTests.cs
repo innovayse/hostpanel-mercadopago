@@ -113,8 +113,8 @@ public sealed class ReleaseMetadataTests
     }
 
     /// <summary>
-    /// The changelog has a section for the version being released, long enough for the marketplace to accept it as
-    /// release notes.
+    /// The changelog has a section for the version being released, long enough for the marketplace to accept it as the
+    /// release notes of that version.
     /// </summary>
     [Fact]
     public void Changelog_HasReleaseNotesForTheVersion()

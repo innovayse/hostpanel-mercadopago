@@ -12,13 +12,15 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 internal static class MercadoPagoPaymentStatusMapper
 {
     /// <summary>
-    /// Reads the payments of an order. The order is paid only when exactly one payment took money and
+    /// Reads the payments of an order. The order is paid when exactly one payment is approved and
     /// <see cref="MercadoPagoSettlement.TryCreate"/> accepts it: it is the order's own, of the configured mode, in a
     /// known currency with a positive amount that reads exactly. Any other answer for a payment that took money (two
-    /// such payments, a payment that does not check out) is pending and flagged, so a half-readable answer never pays
-    /// an invoice. A payment that was refunded in full is pending too: it no longer holds the money. Every other
-    /// status, rejected and cancelled ones included, is pending, because the payer may try again on the same checkout
-    /// page; the plugin never reports a payment as declined.
+    /// approved payments, a payment that does not check out) is pending and flagged, so a half-readable answer never
+    /// pays an invoice. An order whose only money-taking payment was refunded in full is declined, as the host's
+    /// contract says of a refunded payment; a refunded payment beside an approved one is just history. Every other
+    /// status is pending, because the payer may try again on the same checkout page; whether that page has expired is
+    /// the caller's question, asked only when <see cref="MercadoPagoStatusReading.AllAttemptsClosed"/> says no payment
+    /// can still end in money.
     /// </summary>
     /// <param name="payments">The payments of the order, newest first.</param>
     /// <param name="requestedId">The order reference the host asked about.</param>
@@ -27,32 +29,73 @@ internal static class MercadoPagoPaymentStatusMapper
     /// The status for the host, the proof of payment when there is one, and whether a paid answer was distrusted.
     /// </returns>
     public static MercadoPagoStatusReading Map(
-        IReadOnlyList<MercadoPagoPayment> payments, string requestedId, MercadoPagoMode mode)
+        IReadOnlyList<MercadoPagoPayment> payments,
+        string requestedId,
+        MercadoPagoMode mode)
     {
         var tookMoney = payments.Where(MercadoPagoSettlement.TookMoney).ToList();
         if (tookMoney.Count == 0)
         {
-            return new MercadoPagoStatusReading(Pending(payments.FirstOrDefault()?.Status), null, false);
+            return new MercadoPagoStatusReading(
+                Pending(payments.FirstOrDefault()?.Status), null, false, payments.All(p => p.IsClosed()));
         }
 
-        var settlement = tookMoney.Count == 1 ? MercadoPagoSettlement.TryCreate(tookMoney[0], requestedId, mode) : null;
-        if (settlement is null)
+        var approved = tookMoney.Where(p => p.State == MercadoPagoPaymentStatus.Approved).ToList();
+        if (approved.Count > 0)
         {
-            return new MercadoPagoStatusReading(Pending(tookMoney[0].Status), null, true);
+            var proof = approved.Count == 1 ? MercadoPagoSettlement.TryCreate(approved[0], requestedId, mode) : null;
+            if (proof is null)
+            {
+                return Distrusted(approved[0].Status);
+            }
+
+            // A refund needs one payment to aim at: a refunded sibling leaves the status paid but the refund open.
+            return new MercadoPagoStatusReading(Paid(proof), tookMoney.Count == 1 ? proof : null, false, false);
         }
 
-        if (settlement.IsRefunded)
+        var refundedProof = tookMoney.Count == 1
+            ? MercadoPagoSettlement.TryCreate(tookMoney[0], requestedId, mode)
+            : null;
+        if (refundedProof is null)
         {
-            return new MercadoPagoStatusReading(Pending(settlement.RawStatus), settlement, false);
+            return Distrusted(tookMoney[0].Status);
         }
 
-        var paid = new GatewayPaymentStatus(
+        return new MercadoPagoStatusReading(Declined(refundedProof.RawStatus), refundedProof, false, false);
+    }
+
+    /// <summary>
+    /// Builds the declined status of an order that cannot be paid any more: a payment refunded in full, or a checkout
+    /// page that expired with no payment left that could end in money. It hands the host no transaction id.
+    /// </summary>
+    /// <param name="rawStatus">The raw status for diagnostics, or <see langword="null"/> when there is none.</param>
+    /// <returns>The declined status.</returns>
+    public static GatewayPaymentStatus Declined(string? rawStatus)
+    {
+        return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, rawStatus);
+    }
+
+    /// <summary>
+    /// Builds the reading of a payment that took money but cannot be trusted: pending, flagged, with no proof.
+    /// </summary>
+    /// <param name="rawStatus">The raw status of the payment for diagnostics.</param>
+    /// <returns>The reading.</returns>
+    private static MercadoPagoStatusReading Distrusted(string? rawStatus)
+    {
+        return new MercadoPagoStatusReading(Pending(rawStatus), null, true, false);
+    }
+
+    /// <summary>Builds the paid status that hands the host the proof it compares with the invoice.</summary>
+    /// <param name="proof">The proof of payment.</param>
+    /// <returns>The paid status.</returns>
+    private static GatewayPaymentStatus Paid(MercadoPagoSettlement proof)
+    {
+        return new GatewayPaymentStatus(
             GatewayPaymentState.Paid,
-            settlement.PaymentId,
-            settlement.RawStatus,
-            settlement.AmountMinor,
-            settlement.Currency.Numeric);
-        return new MercadoPagoStatusReading(paid, settlement, false);
+            proof.PaymentId,
+            proof.RawStatus,
+            proof.AmountMinor,
+            proof.Currency.Numeric);
     }
 
     /// <summary>Builds a pending status that hands the host no transaction id and no amount.</summary>

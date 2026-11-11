@@ -9,11 +9,19 @@ internal static class MercadoPagoEndpoints
     /// <summary>The collection of checkout preferences: create one with a POST.</summary>
     public const string Preferences = "/checkout/preferences";
 
-    /// <summary>The most payments one search returns, which is far more than the attempts one order can take.</summary>
-    public const int MaxPaymentsPerSearch = 50;
+    /// <summary>
+    /// The most results one search returns, which is far more than the attempts or pages one order can take.
+    /// </summary>
+    public const int MaxResultsPerSearch = 50;
+
+    /// <summary>The account the access token belongs to: read with a GET.</summary>
+    public const string Account = "/users/me";
 
     /// <summary>The search of payments: filter with a query.</summary>
     private const string PaymentSearch = "/v1/payments/search";
+
+    /// <summary>The search of checkout preferences: filter with a query.</summary>
+    private const string PreferenceSearch = "/checkout/preferences/search";
 
     /// <summary>The payments collection, below which a payment and its refunds live.</summary>
     private const string Payments = "/v1/payments";
@@ -47,7 +55,18 @@ internal static class MercadoPagoEndpoints
     public static string PaymentsOf(string externalReference)
     {
         return $"{PaymentSearch}?{ExternalReferenceKey}={Uri.EscapeDataString(externalReference)}"
-            + $"&{SortKey}={DateCreated}&{CriteriaKey}={Descending}&{LimitKey}={MaxPaymentsPerSearch}";
+            + $"&{SortKey}={DateCreated}&{CriteriaKey}={Descending}&{LimitKey}={MaxResultsPerSearch}";
+    }
+
+    /// <summary>
+    /// Gets the path and query that search the checkout preferences of one external reference, on one page.
+    /// </summary>
+    /// <param name="externalReference">The order reference; escaped so it can never change the query.</param>
+    /// <returns>The path with its query.</returns>
+    public static string PreferencesOf(string externalReference)
+    {
+        return $"{PreferenceSearch}?{ExternalReferenceKey}={Uri.EscapeDataString(externalReference)}"
+            + $"&{LimitKey}={MaxResultsPerSearch}";
     }
 
     /// <summary>Gets the path of the refunds of one payment.</summary>

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
+using Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Infrastructure;
 
@@ -23,11 +24,31 @@ public sealed class MercadoPagoRequestsTests
     {
         var instruction = new PaymentInstruction("INV-1", minor, "https://panel.example/i/1", "Hosting", null);
 
-        using var body = JsonDocument.Parse(MercadoPagoRequests.CreatePreference(instruction, Pesos));
+        using var body = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(instruction, Pesos, FixedTimeProvider.Instant));
 
         var price = body.RootElement.GetProperty("items")[0].GetProperty("unit_price");
         Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), price.GetDecimal());
         Assert.DoesNotContain("E", price.GetRawText(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The preference expires after its lifetime, counted from the moment it is made. Its dates are written with an
+    /// offset and milliseconds, as the Preferences API documents.
+    /// </summary>
+    [Fact]
+    public void CreatePreference_WritesTheExpiry()
+    {
+        var instruction = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null);
+
+        using var body = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(instruction, Pesos, FixedTimeProvider.Instant));
+
+        var root = body.RootElement;
+        Assert.True(root.GetProperty("expires").GetBoolean());
+        Assert.Equal("2026-11-12T10:00:00.000+00:00", root.GetProperty("expiration_date_from").GetString());
+        Assert.Equal("2026-11-19T10:00:00.000+00:00", root.GetProperty("expiration_date_to").GetString());
+        Assert.Equal(TimeSpan.FromDays(7), MercadoPagoRequests.PreferenceLifetime);
     }
 
     /// <summary>The refund body is the exact decimal of the amount.</summary>

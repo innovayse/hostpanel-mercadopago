@@ -18,9 +18,9 @@ is an external plugin: a separate .NET class library that references only the pu
 
 | Host operation | Mercado Pago API | Notes |
 |---|---|---|
-| Start a payment | `POST /checkout/preferences` | One item of quantity one in the configured currency, `unit_price` as an exact decimal, the order number as `external_reference`, and the host's return address as the success, pending and failure address with `auto_return` set to `approved`. The return address must be `https`. The payer is sent to `init_point`, which must be an `https` address on a Mercado Pago domain with no credentials in it, or the payment is refused. The order number is also the gateway order id the host stores. |
-| Read the status | `GET /v1/payments/search` | Searches the payments of the order by `external_reference`, newest first, one page of 50. See "Settlement". |
-| Refund | `GET /v1/payments/search`, then `POST /v1/payments/{id}/refunds` | A refund of the exact amount with an `X-Idempotency-Key`. See "Refunds". |
+| Start a payment | `GET /users/me` (only for a production-looking token in test mode), then `POST /checkout/preferences` | One item of quantity one in the configured currency, `unit_price` as an exact decimal, the order number as `external_reference`, and the host's return address as the success, pending and failure address with `auto_return` set to `approved`. The preference expires seven days after it is made (`expires`, `expiration_date_from`, `expiration_date_to`). The return address must be `https`. The payer is sent to `init_point`, which must be an `https` address on a Mercado Pago domain with no credentials in it, or the payment is refused. The order number is also the gateway order id the host stores. |
+| Read the status | `GET /v1/payments/search`, and `GET /checkout/preferences/search` only when no payment can still end in money | Searches the payments of the order by `external_reference`, newest first, one page of 50. See "Settlement". |
+| Refund | `GET /v1/payments/search`, then `POST /v1/payments/{id}/refunds`, or `GET /v1/payments/{id}/refunds` for a retry | A refund of the exact amount with an `X-Idempotency-Key`. See "Refunds". |
 
 Amounts: the host works in integer minor units and Mercado Pago in decimal numbers of the main unit. The conversion moves the decimal
 point by the currency's exponent and never rounds. An amount from Mercado Pago that is not exactly a whole number of minor units,
@@ -39,17 +39,29 @@ Configured on the Integrations page after installing the plugin.
 
 ## Test and production credentials
 
-Mercado Pago has one API address for both. The access token alone decides whether real money moves, so the plugin keeps the two apart
-before any call is made:
+Mercado Pago has one API address for both. The access token alone decides whether real money moves, and for Checkout Pro the
+prefix of a token cannot tell the two apart: Mercado Pago creates a test seller account together with the application, and its
+credentials are the test credentials, so the **test access token starts with `APP_USR-`, like a production token** (see "Test
+accounts" in the Checkout Pro documentation, and the credential prefix reference in the developer documentation index). The plugin
+therefore keeps the two apart before any call is made:
 
 - The token of the mode must be saved: `test_access_token` for `test`, `live_access_token` for `live`.
-- In `live` mode the token must start with `APP_USR-`, so test credentials (which start with `TEST-`) are never sent as production
-  ones. In `test` mode the token may start with `TEST-` or with `APP_USR-`, because the access token of a test user looks like a
-  production token.
+- In `live` mode the token must start with `APP_USR-`, so credentials that start with `TEST-` are never sent as production ones.
+- In `test` mode a token that starts with `TEST-` is accepted as it is. A token that starts with `APP_USR-` is accepted only if
+  Mercado Pago itself says it belongs to a test user: before the first preference of a payment is made the plugin reads the account
+  of the token (`GET /users/me`) and requires the `test_user` tag. An account without that tag, an answer without tags, or a failed
+  read starts no payment and sends no preference. A production token pasted into the test setting is therefore stopped before it can
+  take real money.
 - A token must hold only the characters a bearer token may hold.
 - The same token saved in both settings is refused in both modes, because nothing could then tell test from live.
 - Every payment read back is checked against the mode: Mercado Pago marks a payment with `live_mode`, and a payment whose mode
   differs from the configured one, or that does not say, is never reported as paid and is never refunded.
+
+What this does not cover, stated plainly: the account read happens when a payment is started, not on a status read or a refund, and
+`live_mode` is only a check after the fact (it protects the invoice, not the payer). The `test_user` tag is an assumption that has to
+be verified with a test user (see "Assumptions to verify in the sandbox"); if Mercado Pago names test users differently, test mode
+with an `APP_USR-` token fails closed with an error that names the setting, and nothing is charged. A test seller token saved in the
+live setting is not detected by the token alone, but its payments carry `live_mode: false`, so they are never reported as paid.
 
 A refused setting raises an error that names the setting and never the token.
 
@@ -58,36 +70,57 @@ A refused setting raises an error that names the setting and never the token.
 Payments settle only through the host's status polling: the host calls `GetStatusAsync`, which reads Mercado Pago's own state every
 time. The plugin takes no webhook, so the manifest declares no route, no capability and no external origin.
 
-An order is `Paid` only when **exactly one** payment of the search took money (`approved`, or `refunded` in full, which is then
-pending) and that payment checks out: its `external_reference` equals the order the host asked about, its `live_mode` matches the
-mode, its currency is one the plugin knows, and its `transaction_amount` is a positive number that is exactly a whole number of minor
-units. The status then carries the payment id, the amount and the currency for the host to compare with the invoice.
+An order is `Paid` only when **exactly one** payment of the search is `approved` and that payment checks out: its
+`external_reference` equals the order the host asked about, its `live_mode` matches the mode, its currency is exactly one the plugin
+knows (the vendor's `currency_id` is matched as written, not in any case), and its `transaction_amount` is a positive number that is
+exactly a whole number of minor units. The status then carries the payment id, the amount and the currency for the host to compare
+with the invoice. A refunded payment beside an approved one is history: the approved one pays the order, but a refund then has no
+single payment to aim at and is refused.
 
-- A payment that took money but does not check out, or two payments that took money, keep the order pending and write a warning.
-- A payment refunded in full is pending: it no longer holds the money.
-- Every other status, a rejected or cancelled one included, is pending. Mercado Pago lets the payer try again on the same checkout
-  page, so a failed attempt does not end the order, and the plugin never reports a payment as declined.
-- An order nobody has paid yet is pending.
-- An outage, a rate limit, a refused token, a 404, an answer that is not the expected JSON and a search with more payments than one
-  page are all raised, so the host asks again. None is read as a declined payment.
+Status words are matched exactly as Mercado Pago documents them (`approved`, `in_process`, `charged_back` and so on): another case,
+another spelling, a space around the word or a list is an unknown status, which is never money and never a finished attempt.
+
+- A payment that is approved but does not check out, or two approved payments, keep the order pending and write a warning.
+- A payment refunded in full is `Declined`, as the host's contract says of a refunded payment. It no longer holds the money.
+- A payment that may still end in money (`pending`, `in_process`, `in_mediation`, `authorized`, or a status the plugin does not know)
+  keeps the order pending.
+- A failed attempt (`rejected`, `cancelled`, `charged_back`) keeps the order pending while the checkout page can still be paid, so
+  the payer can try again on the same page. The checkout page expires seven days after it is made. When no payment took money, none
+  can still end in money, and every checkout page of the order (`GET /checkout/preferences/search`) has expired, the order is
+  `Declined` and one information line is written. A page that does not say it expires, or no page on record, proves nothing and the
+  order stays pending.
+- An order nobody has paid yet is pending until its pages expire.
+- An outage, a rate limit, a refused token, a 404, an answer that is not the expected JSON, and a search that holds more results
+  than one page or does not say how many it holds are all raised, so the host asks again. None is read as a declined payment. The
+  failure kind says whether asking again can help: `RateLimited`, `Unavailable` and `Transport` are transient, `Unauthorized` and
+  `Rejected` are not.
+
+The plugin does not implement `IPaymentCancelPlugin`, and this is a trade-off, not an oversight. Mercado Pago has no call that
+cancels a preference; the only way to close one early is to update its expiry, which needs the preference id, and the host stores
+only the order number. So the checkout page stays payable until it expires, seven days after it was made, even if the invoice is
+cancelled or paid another way in the meantime. Money paid on such a page is still found by the next status read as a payment of the
+order, and the host decides what to do with a payment for an invoice it no longer wants. Seven days is a constant of the plugin
+(`MercadoPagoRequests.PreferenceLifetime`), not a setting.
 
 ## Refunds
 
 The host calls `RefundAsync(RefundInstruction)`:
 
-1. A blank `RefundId` is refused before any call, because the id is what makes a retry safe.
-2. The plugin searches the order's payments and requires the same proof of payment as a status read.
+1. A `RefundId` that is empty, longer than 64 characters or holds anything but visible ASCII (a space, a line break, a control
+   character, a non ASCII letter) is refused before any call, because the id is what makes a retry safe.
+2. The plugin searches the order's payments and requires the same proof of payment as a status read, with exactly one payment that
+   took money.
 3. The refunded total of the payment (`transaction_amount_refunded`) must be readable exactly, or the plugin throws and sends nothing.
-4. When that total is at least `AlreadyRefundedMinor` plus the amount, the refund already happened: nothing is sent and the payment id
-   is answered.
+4. When that total is at least `AlreadyRefundedMinor` plus the amount, the refund already happened and nothing is sent. The plugin
+   reads the refunds of the payment (`GET /v1/payments/{id}/refunds`) and answers the id of the one accepted refund (`approved` or
+   `in_process`) whose amount is exactly the asked amount. If there is none, or more than one, the id would be a guess: the plugin
+   throws a `RefundUnidentified` failure and sends nothing. The payment id is never answered in place of a refund id.
 5. Otherwise the plugin posts the refund with an `X-Idempotency-Key` made from the payment id, the `RefundId` and the amount, so a
    retry returns the first refund. The refund must come back `approved` or `in_process`; a rejected, cancelled or unknown status is
    raised and never reported as done.
 
 The overload without a refund id cannot tell a retry from a new refund: it sends under a fresh key every time and does not read the
 refunded total. The host calls the overload with the refund id.
-
-The plugin does not implement `IPaymentCancelPlugin`: a preference nobody pays needs no call.
 
 ## Set up in Mercado Pago
 
@@ -121,17 +154,19 @@ dotnet test Innovayse.Hostpanel.Plugins.MercadoPago.sln -c Release
 ```
 
 The tests run against a fake HTTP handler that answers canned Mercado Pago JSON, so they need no network and no credentials. They
-cover the request bodies and headers, the checkout address check, the status mapping with every distrusted answer, refunds and their
-retry, configuration, the credential separation, the layer rules, and that `plugin.json` reads as the SDK manifest, names the entry
+cover the request bodies and headers, the checkout address check, the exact status words, the status mapping with every distrusted
+answer and the expiry of the checkout page, refunds and their retry, configuration, the credential separation including the account
+proof, what a failure reveals, the layer rules, and that `plugin.json` reads as the SDK manifest, names the entry
 point and declares exactly the settings the code reads.
 
 Layout:
 
 ```
 src/Innovayse.Hostpanel.Plugins.MercadoPago/
-  Domain/            currencies, amounts, access tokens, checkout hosts, idempotency keys, the proof of payment, enums
+  Domain/            currencies, amounts, access tokens, checkout hosts, idempotency keys, status words, the proof of payment, enums
   Application/       MercadoPagoPaymentGateway (the entry point), status mapping, Interfaces/IMercadoPagoApi (the port)
-  Infrastructure/    MercadoPagoApiClient, request bodies, endpoints, Dtos/ (Mercado Pago JSON), Configuration/, Exceptions/
+  Infrastructure/    MercadoPagoApiClient, request bodies, endpoints, MercadoPagoMapper (the one place wire records become
+                     Domain types), Dtos/ (Mercado Pago JSON), Configuration/, Exceptions/
   plugin.json        the manifest shipped in the package
   assets/icon.svg    the plugin icon named by "icon" in plugin.json (plain SVG, no script or external reference)
 screenshots/   the cover and three screenshots the marketplace shows (WebP, 1600 by 1000, at most 2 MiB each), shipped in the package
@@ -174,11 +209,28 @@ answers. Confirm it with a test user before going live:
 - Each payment carries `id` (a whole number), `status`, `external_reference`, `currency_id`, `transaction_amount` (the price of the
   order, without financing costs), `transaction_amount_refunded` (also when it is zero) and `live_mode` (`false` for a test user,
   `true` for production). If `live_mode` is missing, test payments stay pending with a warning, and so do live ones.
-- The access token of a test user starts with `APP_USR-`, like a production token, and test credentials may start with `TEST-`.
+- The test credentials of a Checkout Pro application are the credentials of a test seller account and start with `APP_USR-`, like a
+  production token, so the prefix cannot tell the two apart. The Checkout Pro documentation says so ("Test accounts": the test seller
+  is created with the application and its credentials become the test credentials, "this is why your test Access Token starts with
+  the prefix `APP_USR`"), and the credential prefix reference in the developer documentation index says `APP_USR-` is used for Checkout
+  Pro test accounts and `TEST-` for other products. Mercado Pago's published OpenAPI specification has no account read, so how a test
+  user is told apart through the API is **not documented**.
+- **Unverified, and the one thing to check first:** `GET /users/me` with the access token of a test seller answers a JSON object whose
+  `tags` array holds `test_user`, and the same read with a production token does not. The plugin relies on exactly that (the tag is
+  matched as written) before it starts a payment with an `APP_USR-` token in test mode. If the tag differs, test mode refuses to start
+  payments with an `APP_USR-` token, which is safe but unusable until the constant in `MercadoPagoMapper` is corrected.
+- `POST /checkout/preferences` accepts `expires: true`, `expiration_date_from` and `expiration_date_to` written as
+  `yyyy-MM-ddTHH:mm:ss.fff+00:00`, and an expired preference can no longer be paid. `GET /checkout/preferences/search` filters by
+  `external_reference` and `limit`, and answers `elements` (each with `expires` and `expiration_date_to`) and `paging.total`.
+- `GET /v1/payments/{id}/refunds` answers a JSON array of refunds, each with `id`, `amount` and `status`. Mercado Pago's OpenAPI
+  specification describes the schema of one refund for that call, so the array form is what the plugin assumes and anything that is not
+  an array is refused as an unexpected answer. A refund that is `approved` or `in_process` and has exactly the asked amount is the one
+  a retry answers; two of them are ambiguous and throw.
+- Status words are the lower case words of the documentation, with underscores. Any other spelling is read as unknown on purpose.
 - `POST /v1/payments/{id}/refunds` takes a decimal `amount` and an `X-Idempotency-Key`, and answers the refund `id` and a `status` of
   `approved` or `in_process`. How long Mercado Pago remembers a key is not assumed: the refunded total is read first for that reason.
 - A payer whose payment was rejected or cancelled can pay again on the same checkout page, which is why such a status stays pending.
-- An error body carries a short `error` code, and an answer carries an `X-Request-Id` header. Only those two are ever shown.
+- An error body carries a short `error` code, and an answer carries an `X-Request-Id` header. Only those two are ever shown, and only when each is 1 to 64 ASCII letters, digits, underscores or hyphens; anything else is dropped whole so a log line cannot be forged.
 - The currencies in the `currency` setting use their ISO minor units here (two decimals, none for CLP), and a Mercado Pago account
   accepts them. Colombian pesos are written with two decimals.
 - The item title limit of 250 characters is a safe guess, not a documented limit.
@@ -196,8 +248,11 @@ and the images use `Uso digital - RGB/SVGs/MP_RGB_HANDSHAKE_color_horizontal.svg
 
 - The access tokens are `Secret` settings, kept out of logs, exception messages, URLs and `ToString`.
 - Responses from Mercado Pago are never copied into errors: a failure carries the operation, the HTTP status, Mercado Pago's error code
-  and its request id only.
+  and its request id only, the last two only as short identifiers. A transport failure carries no inner exception, so the text of
+  the exception that broke is nowhere in the message or in `ToString()`.
 - Mercado Pago ids are escaped before they are put in a path or a query.
-- The token must positively suit the mode before any call is made.
+- The token must positively suit the mode before any call is made, and a production-looking token in test mode must be shown to belong
+  to a test user before a payment is started.
+- A refund id that is not one stable visible ASCII token of at most 64 characters is refused before any call.
 - The payer is only sent to an `https` address on a Mercado Pago domain.
 - Report vulnerabilities privately to Innovayse; do not open a public issue with credentials in it.

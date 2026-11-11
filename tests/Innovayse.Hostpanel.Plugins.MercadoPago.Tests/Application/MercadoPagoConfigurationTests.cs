@@ -1,7 +1,9 @@
 using System.Net;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Application;
+using Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Configuration;
+using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Application;
@@ -11,25 +13,15 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Application;
 /// </summary>
 public sealed class MercadoPagoConfigurationTests
 {
-    /// <summary>Builds the overrides of a harness.</summary>
-    /// <param name="key">The setting key.</param>
-    /// <param name="value">The setting value; <see langword="null"/> removes the setting.</param>
-    /// <returns>The overrides.</returns>
-    private static Dictionary<string, string?> Setting(string key, string? value)
-    {
-        return new Dictionary<string, string?> { [key] = value };
-    }
+    /// <summary>The access token of a test seller account, which looks like a production token.</summary>
+    private const string TestSellerToken = "APP_USR-4441234-testuser-VALUE";
 
-    /// <summary>Builds a harness whose search answers with no payments, so a call that gets through succeeds.</summary>
-    /// <param name="overrides">Settings to replace.</param>
-    /// <returns>The harness.</returns>
-    private static GatewayHarness HarnessWithEmptySearch(IReadOnlyDictionary<string, string?> overrides)
-    {
-        var harness = new GatewayHarness(overrides);
-        harness.Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, MercadoPagoSamples.Search());
-        return harness;
-    }
+    /// <summary>The tag Mercado Pago puts on a test user.</summary>
+    private const string TestUserTag = "test_user";
+
+    /// <summary>A payment of 10.50 pesos for the sample order.</summary>
+    private static readonly PaymentInstruction Instruction =
+        new(MercadoPagoSamples.OrderReference, 1050, "https://panel.example/i/1", null, null);
 
     /// <summary>The currency the host compares is the numeric code of the configured currency.</summary>
     /// <param name="alpha">The configured code.</param>
@@ -41,7 +33,7 @@ public sealed class MercadoPagoConfigurationTests
     [InlineData("MXN", "484")]
     public void CurrencyCode_IsTheNumericCodeOfTheConfiguredCurrency(string alpha, string numeric)
     {
-        var harness = new GatewayHarness(Setting(MercadoPagoConfigKeys.Currency, alpha));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Currency, alpha);
 
         Assert.Equal(numeric, harness.Gateway.CurrencyCode);
     }
@@ -54,7 +46,7 @@ public sealed class MercadoPagoConfigurationTests
     [InlineData("  ")]
     public void CurrencyCode_DefaultsToArgentinePesos(string? value)
     {
-        var harness = new GatewayHarness(Setting(MercadoPagoConfigKeys.Currency, value));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Currency, value);
 
         Assert.Equal("032", harness.Gateway.CurrencyCode);
     }
@@ -63,20 +55,23 @@ public sealed class MercadoPagoConfigurationTests
     [Fact]
     public void CurrencyCode_RefusesAnUnsupportedCurrency()
     {
-        var harness = new GatewayHarness(Setting(MercadoPagoConfigKeys.Currency, "USD"));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Currency, "USD");
 
         Assert.Throws<InvalidOperationException>(() => harness.Gateway.CurrencyCode);
     }
 
     /// <summary>The plugin charges in exactly the configured currency, so the host offers it for no other.</summary>
-    [Fact]
-    public void AcceptsCurrency_IsTrueOnlyForTheConfiguredCurrency()
+    /// <param name="invoiceCurrency">The numeric code of the invoice currency.</param>
+    /// <param name="expected">Whether the plugin accepts it.</param>
+    [Theory]
+    [InlineData("986", true)]
+    [InlineData("032", false)]
+    [InlineData("840", false)]
+    public void AcceptsCurrency_IsTrueOnlyForTheConfiguredCurrency(string invoiceCurrency, bool expected)
     {
-        IPaymentPlugin gateway = new GatewayHarness(Setting(MercadoPagoConfigKeys.Currency, "BRL")).Gateway;
+        IPaymentPlugin gateway = GatewayHarness.With(MercadoPagoConfigKeys.Currency, "BRL").Gateway;
 
-        Assert.True(gateway.AcceptsCurrency("986"));
-        Assert.False(gateway.AcceptsCurrency("032"));
-        Assert.False(gateway.AcceptsCurrency("840"));
+        Assert.Equal(expected, gateway.AcceptsCurrency(invoiceCurrency));
     }
 
     /// <summary>The plugin id is the one the settings are stored under.</summary>
@@ -97,7 +92,7 @@ public sealed class MercadoPagoConfigurationTests
     [InlineData("1")]
     public async Task GetStatusAsync_RefusesAModeThatIsNotUnderstood(string mode)
     {
-        var harness = HarnessWithEmptySearch(Setting(MercadoPagoConfigKeys.Mode, mode));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, mode).Payments();
 
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -114,11 +109,11 @@ public sealed class MercadoPagoConfigurationTests
     [InlineData(" ")]
     public async Task GetStatusAsync_DefaultsToTheTestMode(string? mode)
     {
-        var harness = HarnessWithEmptySearch(Setting(MercadoPagoConfigKeys.Mode, mode));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, mode).Payments().Preferences();
 
         await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
 
-        Assert.Equal("Bearer " + GatewayHarness.TestToken, harness.Handler.Requests.Single().Headers["Authorization"]);
+        harness.AssertEveryCallUsed(GatewayHarness.TestAuthorization);
     }
 
     /// <summary>The mode is read without regard to case or spaces.</summary>
@@ -126,11 +121,11 @@ public sealed class MercadoPagoConfigurationTests
     [Fact]
     public async Task GetStatusAsync_ReadsTheModeWithoutRegardToCaseOrSpaces()
     {
-        var harness = HarnessWithEmptySearch(Setting(MercadoPagoConfigKeys.Mode, " LIVE "));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, " LIVE ").Payments().Preferences();
 
         await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
 
-        Assert.Equal("Bearer " + GatewayHarness.LiveToken, harness.Handler.Requests.Single().Headers["Authorization"]);
+        harness.AssertEveryCallUsed(GatewayHarness.LiveAuthorization);
     }
 
     /// <summary>A token with spaces around it, as it is often pasted, is trimmed.</summary>
@@ -138,30 +133,117 @@ public sealed class MercadoPagoConfigurationTests
     [Fact]
     public async Task GetStatusAsync_TrimsThePastedToken()
     {
-        var harness = HarnessWithEmptySearch(
-            Setting(MercadoPagoConfigKeys.TestAccessToken, "  " + GatewayHarness.TestToken + " "));
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.TestAccessToken, "  " + GatewayHarness.TestToken + " ")
+            .Payments()
+            .Preferences();
 
         await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
 
-        Assert.Equal("Bearer " + GatewayHarness.TestToken, harness.Handler.Requests.Single().Headers["Authorization"]);
-    }
-
-    /// <summary>The test mode accepts the access token of a test user, which looks like a production token.</summary>
-    /// <returns>A task that completes when the assertions have run.</returns>
-    [Fact]
-    public async Task GetStatusAsync_InTestMode_AcceptsATestUserToken()
-    {
-        const string testUserToken = "APP_USR-4441234-testuser-VALUE";
-        var harness = HarnessWithEmptySearch(Setting(MercadoPagoConfigKeys.TestAccessToken, testUserToken));
-
-        await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
-
-        Assert.Equal("Bearer " + testUserToken, harness.Handler.Requests.Single().Headers["Authorization"]);
+        harness.AssertEveryCallUsed(GatewayHarness.TestAuthorization);
     }
 
     /// <summary>
-    /// The token of the mode is required: without it nothing is sent, and the message names the setting and not a
-    /// token.
+    /// A status read takes the token that looks like a production one in the test mode as it is: it starts no payment,
+    /// so it needs no proof of the account.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_InTestMode_AcceptsAProductionLookingToken_WithoutReadingTheAccount()
+    {
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken)
+            .Payments()
+            .Preferences();
+
+        await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        harness.AssertEveryCallUsed("Bearer " + TestSellerToken);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, MercadoPagoSamples.AccountPath));
+    }
+
+    /// <summary>
+    /// A token that looks like a production one in the test mode starts a payment only after the account says it is a
+    /// test user: the account is read first, with that token, and then the preference is made.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_InTestMode_AcceptsAProductionLookingToken_OfATestUser()
+    {
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken)
+            .Account(TestUserTag)
+            .PreferenceCreated();
+
+        await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
+
+        Assert.Equal(
+            new[] { MercadoPagoSamples.AccountPath, MercadoPagoSamples.PreferencesPath },
+            harness.Handler.Requests.Select(r => r.Path).ToArray());
+        harness.AssertEveryCallUsed("Bearer " + TestSellerToken);
+    }
+
+    /// <summary>
+    /// A token that looks like a production one in the test mode, whose account is not marked as a test user, starts no
+    /// payment: nothing but the account read is sent, and the message names the setting and not the token.
+    /// </summary>
+    /// <param name="tags">The tags the account carries, separated by a comma; empty for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("")]
+    [InlineData("seller")]
+    [InlineData("seller,verified")]
+    [InlineData("Test_User")]
+    public async Task CreatePaymentAsync_InTestMode_RefusesAProductionLookingToken_OfARealAccount(string tags)
+    {
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken)
+            .Account(tags.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            .PreferenceCreated();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Contains(MercadoPagoConfigKeys.TestAccessToken, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(TestSellerToken, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.PreferencesPath));
+    }
+
+    /// <summary>An account answer without tags proves nothing and is refused the same way.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_InTestMode_RefusesAnAccountAnswerWithoutTags()
+    {
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken).PreferenceCreated();
+        harness.Handler.Reply(HttpMethod.Get, MercadoPagoSamples.AccountPath, HttpStatusCode.OK, "{\"id\":1}");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.PreferencesPath));
+    }
+
+    /// <summary>
+    /// When the account cannot be read the payment is not started: the failure is raised and no preference is made.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_InTestMode_RaisesWhenTheAccountCannotBeRead()
+    {
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken).PreferenceCreated();
+        harness.Handler.Reply(
+            HttpMethod.Get, MercadoPagoSamples.AccountPath, HttpStatusCode.Unauthorized, MercadoPagoSamples.Error());
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Unauthorized, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.PreferencesPath));
+    }
+
+    /// <summary>
+    /// The token of the mode is required: without it nothing is sent, and the message names the setting and does not
+    /// repeat any token.
     /// </summary>
     /// <param name="mode">The mode.</param>
     /// <param name="setting">The setting that is missing.</param>
@@ -171,12 +253,7 @@ public sealed class MercadoPagoConfigurationTests
     [InlineData("live", MercadoPagoConfigKeys.LiveAccessToken)]
     public async Task GetStatusAsync_RefusesWhenTheTokenOfTheModeIsMissing(string mode, string setting)
     {
-        var overrides = new Dictionary<string, string?>
-        {
-            [MercadoPagoConfigKeys.Mode] = mode,
-            [setting] = " ",
-        };
-        var harness = HarnessWithEmptySearch(overrides);
+        var harness = GatewayHarness.With((MercadoPagoConfigKeys.Mode, mode), (setting, " ")).Payments();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -193,12 +270,9 @@ public sealed class MercadoPagoConfigurationTests
     public async Task GetStatusAsync_InLiveMode_RefusesTestCredentials()
     {
         const string testCredentials = "TEST-8881234-credentials-SECRET";
-        var overrides = new Dictionary<string, string?>
-        {
-            [MercadoPagoConfigKeys.Mode] = "live",
-            [MercadoPagoConfigKeys.LiveAccessToken] = testCredentials,
-        };
-        var harness = HarnessWithEmptySearch(overrides);
+        var harness = GatewayHarness
+            .With((MercadoPagoConfigKeys.Mode, "live"), (MercadoPagoConfigKeys.LiveAccessToken, testCredentials))
+            .Payments();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -218,7 +292,7 @@ public sealed class MercadoPagoConfigurationTests
     [InlineData("TEST-has a space")]
     public async Task GetStatusAsync_RefusesATokenOfNoKnownForm(string token)
     {
-        var harness = HarnessWithEmptySearch(Setting(MercadoPagoConfigKeys.TestAccessToken, token));
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.TestAccessToken, token).Payments();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -238,13 +312,12 @@ public sealed class MercadoPagoConfigurationTests
     public async Task GetStatusAsync_RefusesTheSameTokenInBothSettings(string mode)
     {
         const string shared = "APP_USR-6661234-shared-SECRET";
-        var overrides = new Dictionary<string, string?>
-        {
-            [MercadoPagoConfigKeys.Mode] = mode,
-            [MercadoPagoConfigKeys.TestAccessToken] = shared,
-            [MercadoPagoConfigKeys.LiveAccessToken] = shared,
-        };
-        var harness = HarnessWithEmptySearch(overrides);
+        var harness = GatewayHarness
+            .With(
+                (MercadoPagoConfigKeys.Mode, mode),
+                (MercadoPagoConfigKeys.TestAccessToken, shared),
+                (MercadoPagoConfigKeys.LiveAccessToken, shared))
+            .Payments();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -253,18 +326,27 @@ public sealed class MercadoPagoConfigurationTests
         Assert.Empty(harness.Handler.Requests);
     }
 
-    /// <summary>A refund and a new payment meet the same checks as a status read, before any call.</summary>
+    /// <summary>A new payment meets the same checks as a status read, before any call.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task EveryOperation_RefusesTheSameBadCredentialsBeforeAnyCall()
+    public async Task CreatePaymentAsync_RefusesBadCredentialsBeforeAnyCall()
     {
-        var harness = HarnessWithEmptySearch(Setting(MercadoPagoConfigKeys.TestAccessToken, "not-a-token"));
-        var instruction = new PaymentInstruction(
-            MercadoPagoSamples.OrderReference, 1050, "https://panel.example/i/1", null, null);
-        var refund = new RefundInstruction(MercadoPagoSamples.OrderReference, 400, "refund-1", 0);
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.TestAccessToken, "not-a-token").Payments();
 
         await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.Gateway.CreatePaymentAsync(instruction, CancellationToken.None));
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
+    /// <summary>A refund meets the same checks as a status read, before any call.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_RefusesBadCredentialsBeforeAnyCall()
+    {
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.TestAccessToken, "not-a-token").Payments();
+        var refund = new RefundInstruction(MercadoPagoSamples.OrderReference, 400, "refund-1", 0);
+
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.RefundAsync(refund, CancellationToken.None));
 

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Dtos;
 
@@ -19,19 +18,4 @@ internal sealed record MercadoPagoPaymentWire(
     [property: JsonPropertyName("currency_id")] string? CurrencyId,
     [property: JsonPropertyName("transaction_amount")] JsonElement? TransactionAmount,
     [property: JsonPropertyName("transaction_amount_refunded")] JsonElement? TransactionAmountRefunded,
-    [property: JsonPropertyName("live_mode")] bool? LiveMode)
-{
-    /// <summary>Converts the wire payment into the plugin's own payment.</summary>
-    /// <returns>The payment.</returns>
-    public MercadoPagoPayment ToDomain()
-    {
-        return new MercadoPagoPayment(
-            MercadoPagoJson.ReadId(Id),
-            Status,
-            ExternalReference,
-            CurrencyId,
-            MercadoPagoJson.ReadDecimal(TransactionAmount),
-            MercadoPagoJson.ReadDecimal(TransactionAmountRefunded),
-            LiveMode);
-    }
-}
+    [property: JsonPropertyName("live_mode")] bool? LiveMode);

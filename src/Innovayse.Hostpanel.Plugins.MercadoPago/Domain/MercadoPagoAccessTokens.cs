@@ -5,14 +5,18 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 /// <summary>
 /// Checks an access token before it is put in a header, so a token of the wrong kind for the mode is refused before any
 /// call. Mercado Pago has one API address for both modes, so the token is the only thing that separates a test purchase
-/// from real money.
+/// from real money. The prefix cannot do it alone: the test credentials of a Checkout Pro application are the
+/// credentials of a test seller account and start with the same <c>APP_USR-</c> as a production token, so such a token
+/// in test mode has to be proven a test user's by the account it belongs to.
 /// </summary>
 internal static class MercadoPagoAccessTokens
 {
-    /// <summary>The prefix of a production access token; the access token of a test user starts with it too.</summary>
+    /// <summary>
+    /// The prefix of a production access token; the access token of a test seller account starts with it too.
+    /// </summary>
     public const string ProductionPrefix = "APP_USR-";
 
-    /// <summary>The prefix of the test credentials a Mercado Pago application offers.</summary>
+    /// <summary>The prefix of the test credentials some Mercado Pago products still issue.</summary>
     public const string TestPrefix = "TEST-";
 
     /// <summary>
@@ -37,7 +41,8 @@ internal static class MercadoPagoAccessTokens
     /// <summary>
     /// Tells whether a token may be used in a mode. Production needs a token that starts with
     /// <see cref="ProductionPrefix"/>, so test credentials are never sent as production ones. The test mode takes the
-    /// test credentials or the access token of a test user, which looks like a production token.
+    /// test credentials or a token that looks like a production one, which is the access token of a test seller account
+    /// only when <see cref="NeedsAccountProof"/> has been answered.
     /// </summary>
     /// <param name="mode">The configured mode.</param>
     /// <param name="token">The access token; never written to a log or a message.</param>
@@ -56,5 +61,18 @@ internal static class MercadoPagoAccessTokens
             MercadoPagoMode.Live => token.StartsWith(ProductionPrefix, StringComparison.Ordinal),
             _ => false,
         };
+    }
+
+    /// <summary>
+    /// Tells whether a token in a mode must be shown to belong to a test user before a payment is started with it. A
+    /// token that looks like a production one and is saved in the test slot could be a production token pasted into the
+    /// wrong setting, and a payment made with it would take real money while the plugin believes it is testing.
+    /// </summary>
+    /// <param name="mode">The configured mode.</param>
+    /// <param name="token">The access token; never written to a log or a message.</param>
+    /// <returns><see langword="true"/> for a production-looking token in the test mode.</returns>
+    public static bool NeedsAccountProof(MercadoPagoMode mode, string token)
+    {
+        return mode == MercadoPagoMode.Test && token.StartsWith(ProductionPrefix, StringComparison.Ordinal);
     }
 }

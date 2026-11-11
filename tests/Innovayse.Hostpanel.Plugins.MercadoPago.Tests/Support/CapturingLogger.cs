@@ -4,13 +4,21 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 
 /// <summary>
 /// A logger that keeps every entry, so a test can prove that a line was written at the right level and that a secret
-/// was not.
+/// never appeared in it.
 /// </summary>
 /// <typeparam name="T">The category the logger belongs to.</typeparam>
 internal sealed class CapturingLogger<T> : ILogger<T>
 {
     /// <summary>Gets the entries written so far, in order.</summary>
     public List<(LogLevel Level, string Message)> Entries { get; } = new();
+
+    /// <summary>Asserts that exactly one entry was written at a level, and hands back its text.</summary>
+    /// <param name="level">The level the entry must have.</param>
+    /// <returns>The text of the entry, for assertions on its content.</returns>
+    public string SingleMessage(LogLevel level)
+    {
+        return Assert.Single(Entries, entry => entry.Level == level).Message;
+    }
 
     /// <inheritdoc/>
     public IDisposable? BeginScope<TState>(TState state)

@@ -31,7 +31,7 @@ internal sealed record MercadoPagoSettlement(
     /// <returns><see langword="true"/> for an approved payment or one that was refunded in full.</returns>
     public static bool TookMoney(MercadoPagoPayment payment)
     {
-        return payment.Kind is MercadoPagoPaymentStatus.Approved or MercadoPagoPaymentStatus.Refunded;
+        return payment.State is MercadoPagoPaymentStatus.Approved or MercadoPagoPaymentStatus.Refunded;
     }
 
     /// <summary>Builds the proof from a payment that took money.</summary>
@@ -47,7 +47,7 @@ internal sealed record MercadoPagoSettlement(
             || payment.Id is not { Length: > 0 } paymentId
             || !string.Equals(payment.ExternalReference, requestedId, StringComparison.Ordinal)
             || payment.LiveMode != (mode == MercadoPagoMode.Live)
-            || MercadoPagoCurrencies.FromAlpha(payment.CurrencyCode) is not { } currency)
+            || MercadoPagoCurrencies.FromVendor(payment.CurrencyCode) is not { } currency)
         {
             return null;
         }
@@ -63,6 +63,6 @@ internal sealed record MercadoPagoSettlement(
             currency,
             amountMinor,
             MercadoPagoAmounts.ToMinor(payment.RefundedAmount, currency),
-            payment.Kind == MercadoPagoPaymentStatus.Refunded);
+            payment.State == MercadoPagoPaymentStatus.Refunded);
     }
 }

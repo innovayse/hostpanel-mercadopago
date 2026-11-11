@@ -68,7 +68,7 @@ public sealed class PluginManifestTests
         Assert.Empty(manifest.ExternalOrigins);
     }
 
-    /// <summary>The gateway does not claim the cancel capability: a preference nobody pays needs no call.</summary>
+    /// <summary>The gateway does not claim the cancel capability: a checkout page expires on its own.</summary>
     [Fact]
     public void Gateway_IsNotAPaymentCancelPlugin()
     {
@@ -108,8 +108,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The settings are typed: both tokens are secrets, the mode is a select of test and live, and the currency is
-    /// required.
+    /// The settings are typed: both tokens are secrets, the mode is a select of test and live, and the currency is a
+    /// select that must be filled in.
     /// </summary>
     [Fact]
     public void Manifest_DeclaresTypedSettings()
@@ -166,7 +166,7 @@ public sealed class PluginManifestTests
                 for (var third = 'A'; third <= 'Z'; third++)
                 {
                     var alpha = new string([first, second, third]);
-                    if (MercadoPagoCurrencies.FromAlpha(alpha) is not null)
+                    if (MercadoPagoCurrencies.FromSetting(alpha) is not null)
                     {
                         known.Add(alpha);
                     }

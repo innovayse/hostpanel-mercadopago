@@ -20,6 +20,21 @@ internal static class MercadoPagoSamples
     /// <summary>The path of the preferences collection.</summary>
     public const string PreferencesPath = "/checkout/preferences";
 
+    /// <summary>The header that carries the idempotency key of a refund.</summary>
+    public const string IdempotencyHeader = "X-Idempotency-Key";
+
+    /// <summary>A moment after the fixed clock, when a checkout page is still payable.</summary>
+    public const string FutureExpiry = "2026-11-19T10:00:00.000+00:00";
+
+    /// <summary>A moment before the fixed clock, when a checkout page is no longer payable.</summary>
+    public const string PastExpiry = "2026-11-05T10:00:00.000+00:00";
+
+    /// <summary>The path of the account read.</summary>
+    public const string AccountPath = "/users/me";
+
+    /// <summary>The path of the preference search.</summary>
+    public const string PreferenceSearchPath = "/checkout/preferences/search";
+
     /// <summary>The path of the payment search.</summary>
     public const string SearchPath = "/v1/payments/search";
 
@@ -35,6 +50,59 @@ internal static class MercadoPagoSamples
         return $$"""
             {"id":{{id}},"init_point":"{{initPoint}}","sandbox_init_point":"https://sandbox.mercadopago.com.ar/x"}
             """;
+    }
+
+    /// <summary>Builds the answer to an account read.</summary>
+    /// <param name="tags">The tags of the account.</param>
+    /// <returns>The JSON body.</returns>
+    public static string Account(params string[] tags)
+    {
+        var list = string.Join(",", tags.Select(tag => $"\"{tag}\""));
+        return $"{{\"id\":1,\"tags\":[{list}]}}";
+    }
+
+    /// <summary>Builds one preference of a preference search.</summary>
+    /// <param name="expiresAt">
+    /// The expiry date text, or <see langword="null"/> for a preference that never expires.
+    /// </param>
+    /// <returns>The JSON object.</returns>
+    public static string PreferenceEntry(string? expiresAt)
+    {
+        var expiry = expiresAt is null
+            ? "\"expires\":false,\"expiration_date_to\":null"
+            : $"\"expires\":true,\"expiration_date_to\":\"{expiresAt}\"";
+        return $"{{\"id\":\"100-abc\",{expiry}}}";
+    }
+
+    /// <summary>Builds the answer to a preference search.</summary>
+    /// <param name="preferences">The preferences of the page, as JSON objects.</param>
+    /// <returns>The JSON body, whose total equals the number of preferences given.</returns>
+    public static string PreferenceSearch(params string[] preferences)
+    {
+        var elements = string.Join(",", preferences);
+        return $$"""
+            {"paging":{"total":{{preferences.Length}},"limit":50,"offset":0},"elements":[{{elements}}]}
+            """;
+    }
+
+    /// <summary>Builds one refund of a refund list.</summary>
+    /// <param name="id">The refund id, as a JSON value.</param>
+    /// <param name="status">The status word.</param>
+    /// <param name="amount">The amount, as a JSON value.</param>
+    /// <returns>The JSON object.</returns>
+    public static string RefundEntry(string id = RefundId, string status = "approved", string amount = "4.00")
+    {
+        return $$"""
+            {"id":{{id}},"payment_id":{{PaymentId}},"amount":{{amount}},"status":"{{status}}"}
+            """;
+    }
+
+    /// <summary>Builds the answer to a refund list.</summary>
+    /// <param name="refunds">The refunds, as JSON objects.</param>
+    /// <returns>The JSON body, an array.</returns>
+    public static string RefundList(params string[] refunds)
+    {
+        return "[" + string.Join(",", refunds) + "]";
     }
 
     /// <summary>Builds one payment of a search.</summary>
