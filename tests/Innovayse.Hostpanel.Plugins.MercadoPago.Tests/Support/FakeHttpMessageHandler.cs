@@ -46,6 +46,31 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     }
 
     /// <summary>
+    /// Sets up a reply whose answer arrives but whose body cannot be read: its stream throws as soon as it is read,
+    /// like a connection that breaks while the body is received. With an announced length it also shows a long answer
+    /// without one being built, and proves the body is not read when the length alone is enough to refuse it.
+    /// </summary>
+    /// <param name="method">The HTTP method of the route.</param>
+    /// <param name="path">The absolute path of the route, without the query.</param>
+    /// <param name="status">The status to answer.</param>
+    /// <param name="failure">The exception the body stream throws when it is read.</param>
+    /// <param name="announcedLength">
+    /// The <c>Content-Length</c> the answer announces, or <see langword="null"/> for none.
+    /// </param>
+    public void ReplyUnreadable(
+        HttpMethod method,
+        string path,
+        HttpStatusCode status,
+        Exception failure,
+        long? announcedLength = null)
+    {
+        Enqueue(
+            method,
+            path,
+            new FakeReply(status, string.Empty, BodyThrows: failure, AnnouncedLength: announcedLength));
+    }
+
+    /// <summary>
     /// Sets up a success reply that claims to come from another address than the one asked, as after a redirect.
     /// </summary>
     /// <param name="method">The HTTP method of the route.</param>
@@ -136,18 +161,40 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         return response;
     }
 
-    /// <summary>Builds the content of a reply: sized by default, without a known length when the reply asks.</summary>
+    /// <summary>
+    /// Builds the content of a reply: sized by default, without a known length when the reply asks, and with a body
+    /// that throws when the reply says its connection breaks.
+    /// </summary>
     /// <param name="reply">The reply.</param>
     /// <returns>The content.</returns>
     private static HttpContent ContentOf(FakeReply reply)
     {
+        if (reply.BodyThrows is not null)
+        {
+            return StreamedContent(new UnreadableStream(reply.BodyThrows), reply.AnnouncedLength);
+        }
+
         if (!reply.Unsized)
         {
             return new StringContent(reply.Body, Encoding.UTF8, "application/json");
         }
 
-        var content = new StreamContent(new ForwardOnlyStream(Encoding.UTF8.GetBytes(reply.Body)));
+        return StreamedContent(new ForwardOnlyStream(Encoding.UTF8.GetBytes(reply.Body)), null);
+    }
+
+    /// <summary>Wraps a stream that cannot seek as JSON content, with the length it announces, if any.</summary>
+    /// <param name="stream">The stream the body is read from.</param>
+    /// <param name="announcedLength">The <c>Content-Length</c> to announce, or <see langword="null"/> for none.</param>
+    /// <returns>The content.</returns>
+    private static StreamContent StreamedContent(Stream stream, long? announcedLength)
+    {
+        var content = new StreamContent(stream);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        if (announcedLength is { } length)
+        {
+            content.Headers.ContentLength = length;
+        }
+
         return content;
     }
 

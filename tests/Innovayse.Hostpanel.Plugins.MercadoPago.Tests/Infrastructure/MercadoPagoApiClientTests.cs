@@ -795,6 +795,30 @@ public sealed class MercadoPagoApiClientTests
         Assert.Equal("Mercado Pago search payments failed: unexpected answer.", ex.Message);
     }
 
+    /// <summary>
+    /// An answer that announces more than the limit is refused from its headers alone, whatever it holds: its body
+    /// stream throws when read, so a client that dropped the length check would read it and fail this test with that
+    /// exception instead of the refusal.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Answer_AnnouncingMoreThanTheLimit_IsRefusedWithoutReadingItsBody()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.ReplyUnreadable(
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            HttpStatusCode.OK,
+            new InvalidOperationException("The body was read although its announced length is over the limit."),
+            announcedLength: MercadoPagoApiClient.MaxResponseBytes + 1);
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+        Assert.Equal("Mercado Pago search payments failed: unexpected answer.", ex.Message);
+    }
+
     /// <summary>An answer of exactly the limit is still read.</summary>
     /// <param name="unsized">Whether the body is sent without a known length.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -901,19 +925,33 @@ public sealed class MercadoPagoApiClientTests
         Assert.Empty(payments);
     }
 
-    /// <summary>A connection that breaks while the body is read is a transport failure, with no text of it.</summary>
+    /// <summary>
+    /// A connection that breaks while the body is read, after the answer began, is a transport failure with no inner
+    /// exception, and neither the exception nor the warning shows the text of the exception that broke.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
     public async Task Transport_ABrokenStream_KeepsTheTextOfTheBrokenExceptionOut()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Fail(HttpMethod.Get, MercadoPagoSamples.SearchPath, new IOException("connection reset SECRET"));
+        handler.ReplyUnreadable(
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            HttpStatusCode.OK,
+            new IOException("connection reset SECRET"),
+            announcedLength: 512);
+        var logger = new CapturingLogger<MercadoPagoApiClient>();
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
-            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+            () => CreateClient(handler, logger)
+                .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
 
         Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
+        Assert.Null(ex.InnerException);
         Assert.DoesNotContain("SECRET", ex.ToString(), StringComparison.Ordinal);
+        Assert.Equal(
+            "Mercado Pago search payments could not reach Mercado Pago: IOException",
+            logger.SingleMessage(LogLevel.Warning));
     }
 
     /// <summary>A preference is created with the typed body and the preference is read from the answer.</summary>
