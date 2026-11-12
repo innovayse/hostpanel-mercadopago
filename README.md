@@ -11,7 +11,7 @@ refunds it on request. It is an external plugin: a separate .NET class library t
 `Hostpanel.Sdk` package.
 
 - Plugin id: `mercadopago`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.5.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -319,11 +319,12 @@ gains a `role` and a `title`), used only to identify the integration. Source: th
 - Responses from Mercado Pago are never copied into errors: a failure carries the operation, the HTTP status, Mercado
   Pago's error code and its request id only, the last two only as short identifiers. A transport failure carries no
   inner exception, so the text of the exception that broke is nowhere in the message or in `ToString()`.
-- An answer is accepted only when it finally came from `api.mercadopago.com` over https on the default port, so a
-  redirect to anywhere else is refused, and it is read only up to 4 MiB: the announced length is checked first and the
-  stream is counted as it is read.
-- Every call has a timeout of 30 seconds, run on the injected clock, from the request to the last byte of the answer; a
-  cancellation the caller asked for stays a cancellation.
+- Calls go through the SDK's `PluginHttp`. An answer is accepted only when it finally came from `api.mercadopago.com`
+  over https on the default port (`PluginHttp.EnsureFinalHost`), and it is read only up to 4 MiB: the announced length
+  is checked first and the stream is counted as it is read. A host of 3.7.0 or later does not follow redirects, so a 3xx
+  answer is rejected by its status and no second request is sent.
+- Sending a call has a timeout of 30 seconds and reading its answer has another 30, run on the injected clock; a
+  cancellation the caller asked for stays a cancellation. A refused or dropped connection is a transport failure.
 - Mercado Pago ids are escaped before they are put in a path or a query.
 - The token must positively suit the mode before any call is made, and a production-looking token must be shown by its
   account to be the kind the mode needs before a payment is started.
