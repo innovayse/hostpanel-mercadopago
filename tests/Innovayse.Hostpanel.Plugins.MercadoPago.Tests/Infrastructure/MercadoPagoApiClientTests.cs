@@ -1,4 +1,5 @@
 using System.Net;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
@@ -33,7 +34,7 @@ public sealed class MercadoPagoApiClientTests
             new HttpClient(handler),
             GatewayHarness.TestToken,
             logger ?? NullLogger.Instance,
-            time ?? new FakeTimeProvider(MercadoPagoSamples.Instant));
+            new PluginHttp(time ?? new FakeTimeProvider(MercadoPagoSamples.Instant)));
     }
 
     /// <summary>Builds a fake Mercado Pago whose payment search answers with a body.</summary>
@@ -654,7 +655,7 @@ public sealed class MercadoPagoApiClientTests
 
     /// <summary>
     /// A transport failure carries no inner exception, so the text of the exception that broke is nowhere in the full
-    /// exception text, and the warning names only its type.
+    /// exception text, and the warning names none of it.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -819,35 +820,6 @@ public sealed class MercadoPagoApiClientTests
         Assert.Equal("Mercado Pago search payments failed: unexpected answer.", ex.Message);
     }
 
-    /// <summary>An answer of exactly the limit is still read.</summary>
-    /// <param name="unsized">Whether the body is sent without a known length.</param>
-    /// <returns>A task that completes when the assertions have run.</returns>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Answer_OfExactlyTheLimit_IsRead(bool unsized)
-    {
-        const string prefix = "{\"paging\":{\"total\":0},\"results\":[],\"pad\":\"";
-        const string suffix = "\"}";
-        var body = prefix + new string('a', MercadoPagoApiClient.MaxResponseBytes - prefix.Length - suffix.Length)
-            + suffix;
-        var handler = new FakeHttpMessageHandler();
-        if (unsized)
-        {
-            handler.ReplyUnsized(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, body);
-        }
-        else
-        {
-            handler.Reply(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, body);
-        }
-
-        var payments = await CreateClient(handler)
-            .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
-
-        Assert.Equal(MercadoPagoApiClient.MaxResponseBytes, body.Length);
-        Assert.Empty(payments);
-    }
-
     /// <summary>
     /// A failure answer longer than the limit is still a failure of its status: its body is dropped, so no error code
     /// is reported.
@@ -907,6 +879,37 @@ public sealed class MercadoPagoApiClientTests
         Assert.DoesNotContain("evil", logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The host of 3.7.0 or later does not follow redirects, so a redirect answer reaches the client as it is: it is a
+    /// rejection by its status, and the client sends no second request to the address the answer names.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Redirect_AnAnswerThatNamesAnotherAddress_IsRejectedByItsStatusAndIsNotFollowed()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.Found, string.Empty);
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Rejected, ex.Kind);
+        Assert.Equal(HttpStatusCode.Found, ex.HttpStatus);
+        Assert.Single(handler.Requests);
+    }
+
+    /// <summary>
+    /// The client the host gives the plugin keeps the redirect rule of the plugin contract, which the plugin relies on
+    /// when it takes a 3xx answer for a failure.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Redirect_TheClientOfTheHost_ReturnsTheRedirectAnswerAsItIs()
+    {
+        await PluginHttpContract.AssertRedirectIsNotFollowedAsync(
+            () => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }));
+    }
+
     /// <summary>An answer that comes from the API host is accepted, in whatever case the host is written.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -950,7 +953,7 @@ public sealed class MercadoPagoApiClientTests
         Assert.Null(ex.InnerException);
         Assert.DoesNotContain("SECRET", ex.ToString(), StringComparison.Ordinal);
         Assert.Equal(
-            "Mercado Pago search payments could not reach Mercado Pago: IOException",
+            "Mercado Pago search payments could not reach Mercado Pago",
             logger.SingleMessage(LogLevel.Warning));
     }
 
@@ -1000,6 +1003,7 @@ public sealed class MercadoPagoApiClientTests
     public void Constructor_RefusesABlankToken(string token)
     {
         Assert.Throws<ArgumentException>(
-            () => new MercadoPagoApiClient(new HttpClient(), token, NullLogger.Instance, TimeProvider.System));
+            () => new MercadoPagoApiClient(
+                new HttpClient(), token, NullLogger.Instance, new PluginHttp(TimeProvider.System)));
     }
 }

@@ -1,4 +1,5 @@
 using Hostpanel.Sdk.Base;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
@@ -45,6 +46,9 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     /// <summary>The clock that dates a new preference and tells whether a checkout page has expired.</summary>
     private readonly TimeProvider _time;
 
+    /// <summary>Sends the calls to Mercado Pago with a deadline and reads their answers with a limit.</summary>
+    private readonly PluginHttp _pluginHttp;
+
     /// <summary>Initializes the gateway; called by the plugin activator through its public constructor.</summary>
     /// <param name="configuration">Composed configuration carrying the integration settings.</param>
     /// <param name="logger">Structured logger.</param>
@@ -75,6 +79,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
         _logger = logger;
         _http = httpClient;
         _time = time;
+        _pluginHttp = new PluginHttp(time);
     }
 
     /// <inheritdoc/>
@@ -388,7 +393,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     /// <returns>A configured <see cref="IMercadoPagoApi"/>.</returns>
     private MercadoPagoApiClient BuildClient(string token)
     {
-        return new MercadoPagoApiClient(_http, token, _logger, _time);
+        return new MercadoPagoApiClient(_http, token, _logger, _pluginHttp);
     }
 
     /// <summary>

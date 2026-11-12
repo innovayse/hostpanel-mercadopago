@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
@@ -43,14 +45,14 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
     /// <summary>The first HTTP status that means Mercado Pago failed on its own side.</summary>
     private const int FirstServerErrorStatus = 500;
 
-    /// <summary>How many bytes of an answer are read from the stream at once.</summary>
-    private const int ReadChunkBytes = 8192;
-
     /// <summary>
-    /// The longest one call to Mercado Pago may take, from the request to the last byte of the answer, before it
-    /// counts as a transport failure.
+    /// The longest the sending of one call, and then the reading of its answer, may each take before it counts as a
+    /// transport failure.
     /// </summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The address every answer must come from: the API host over https.</summary>
+    private static readonly Uri ApiOrigin = new(MercadoPagoEndpoints.BaseAddress);
 
     /// <summary>HTTP client used for every call to Mercado Pago.</summary>
     private readonly HttpClient _http;
@@ -61,23 +63,23 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
     /// <summary>Structured logger; the token and bodies are never logged.</summary>
     private readonly ILogger _logger;
 
-    /// <summary>The clock that runs the timeout of a call, so a test can move it.</summary>
-    private readonly TimeProvider _time;
+    /// <summary>Sends the calls with a deadline and reads their answers with a limit.</summary>
+    private readonly PluginHttp _pluginHttp;
 
     /// <summary>Initializes the client.</summary>
     /// <param name="http">HTTP client used for every call.</param>
     /// <param name="accessToken">The access token of the mode; not empty.</param>
     /// <param name="logger">Structured logger.</param>
-    /// <param name="time">The clock that runs the timeout of a call.</param>
+    /// <param name="pluginHttp">Sends the calls with a deadline and reads their answers with a limit.</param>
     /// <exception cref="ArgumentException"><paramref name="accessToken"/> is empty.</exception>
-    public MercadoPagoApiClient(HttpClient http, string accessToken, ILogger logger, TimeProvider time)
+    public MercadoPagoApiClient(HttpClient http, string accessToken, ILogger logger, PluginHttp pluginHttp)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
 
         _http = http;
         _accessToken = accessToken;
         _logger = logger;
-        _time = time;
+        _pluginHttp = pluginHttp;
     }
 
     /// <inheritdoc/>
@@ -282,14 +284,11 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
             request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
         }
 
-        using var timeout = new CancellationTokenSource(RequestTimeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
         try
         {
-            // The headers come first, so an answer that is too long is refused before any of it is read.
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-            EnsureServedByMercadoPago(response, operation);
-            var text = await ReadBoundedAsync(response.Content, linked.Token);
+            using var response = await _pluginHttp.SendAsync(_http, request, RequestTimeout, ct);
+            PluginHttp.EnsureFinalHost(response, ApiOrigin);
+            var text = await ReadTextAsync(response, ct);
             if (response.IsSuccessStatusCode)
             {
                 return text ?? throw TooLong(operation);
@@ -297,74 +296,57 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
 
             throw Failure(operation, response.StatusCode, RequestIdOf(response), text ?? string.Empty);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (PluginHttpException ex)
         {
-            // Only the timeout fired: the caller did not cancel.
-            _logger.LogWarning("Mercado Pago {Operation} timed out", operation);
-            throw new MercadoPagoApiException(operation, MercadoPagoFailureKind.Transport);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException)
-        {
-            // The type name says what broke; the exception text is left out because it can repeat an address, a header
-            // or a token.
-            _logger.LogWarning(
-                "Mercado Pago {Operation} could not reach Mercado Pago: {Reason}",
-                operation,
-                ex.GetType().Name);
-            throw new MercadoPagoApiException(operation, MercadoPagoFailureKind.Transport);
+            throw Fault(operation, ex.Fault);
         }
     }
 
     /// <summary>
-    /// Checks the address the answer finally came from, after any redirect the HTTP stack followed: it must be the API
-    /// host over https. A redirect to anywhere else would hand the plugin another party's answer.
+    /// Turns a failure of the shared HTTP helper into this client's exception, and logs it without the cause, which
+    /// can repeat an address, a header or a token.
     /// </summary>
-    /// <param name="response">The response.</param>
-    /// <param name="operation">What is being done, for the error message.</param>
-    /// <exception cref="MercadoPagoApiException">The answer did not come from Mercado Pago's API host.</exception>
-    private void EnsureServedByMercadoPago(HttpResponseMessage response, string operation)
+    /// <param name="operation">What was being done.</param>
+    /// <param name="fault">What went wrong in the helper.</param>
+    /// <returns>The exception to throw.</returns>
+    private MercadoPagoApiException Fault(string operation, PluginHttpFault fault)
     {
-        if (response.RequestMessage?.RequestUri is { } served
-            && served.Scheme == Uri.UriSchemeHttps
-            && served.IsDefaultPort
-            && string.Equals(served.Host, MercadoPagoEndpoints.Host, StringComparison.OrdinalIgnoreCase))
+        switch (fault)
         {
-            return;
+            case PluginHttpFault.UnexpectedHost:
+                _logger.LogWarning(
+                    "Mercado Pago {Operation} was answered from an address that is not the API host", operation);
+                return new MercadoPagoApiException(operation, MercadoPagoFailureKind.UnexpectedAnswer);
+            case PluginHttpFault.Transport:
+                _logger.LogWarning("Mercado Pago {Operation} could not reach Mercado Pago", operation);
+                return new MercadoPagoApiException(operation, MercadoPagoFailureKind.Transport);
+            case PluginHttpFault.TimedOut:
+                _logger.LogWarning("Mercado Pago {Operation} timed out", operation);
+                return new MercadoPagoApiException(operation, MercadoPagoFailureKind.Transport);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(fault), fault, "Unexpected plugin HTTP fault.");
         }
-
-        _logger.LogWarning("Mercado Pago {Operation} was answered from an address that is not the API host", operation);
-        throw new MercadoPagoApiException(operation, MercadoPagoFailureKind.UnexpectedAnswer);
     }
 
     /// <summary>
-    /// Reads the body of an answer, up to <see cref="MaxResponseBytes"/>. The announced length is checked first, and
-    /// the stream is counted as it is read, so a body that announces nothing or lies about its length is cut off too.
+    /// Reads the body of an answer as text, up to <see cref="MaxResponseBytes"/>. The announced length is checked
+    /// first, and the stream is counted as it is read, so a body that announces nothing or lies about its length is
+    /// cut off too.
     /// </summary>
-    /// <param name="content">The content of the response.</param>
+    /// <param name="response">The response, whose headers have been read.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The body as UTF-8 text, or <see langword="null"/> when it is longer than the limit.</returns>
-    private static async Task<string?> ReadBoundedAsync(HttpContent content, CancellationToken ct)
+    private async Task<string?> ReadTextAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        if (content.Headers.ContentLength > MaxResponseBytes)
+        try
+        {
+            var body = await _pluginHttp.ReadBoundedAsync(response, MaxResponseBytes, RequestTimeout, ct);
+            return Encoding.UTF8.GetString(body);
+        }
+        catch (PluginHttpException ex) when (ex.Fault == PluginHttpFault.TooLarge)
         {
             return null;
         }
-
-        await using var stream = await content.ReadAsStreamAsync(ct);
-        using var body = new MemoryStream();
-        var chunk = new byte[ReadChunkBytes];
-        int read;
-        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
-        {
-            if (body.Length + read > MaxResponseBytes)
-            {
-                return null;
-            }
-
-            body.Write(chunk, 0, read);
-        }
-
-        return Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length);
     }
 
     /// <summary>Builds the exception for a success answer longer than the limit.</summary>
