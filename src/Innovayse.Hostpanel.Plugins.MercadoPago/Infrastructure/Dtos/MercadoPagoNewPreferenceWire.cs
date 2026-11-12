@@ -1,0 +1,20 @@
+using System.Text.Json.Serialization;
+
+namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Dtos;
+
+/// <summary>The body that creates a checkout preference.</summary>
+/// <param name="Items">The items the payer buys.</param>
+/// <param name="ExternalReference">The reference that ties every payment of the checkout to the order.</param>
+/// <param name="BackUrls">The addresses the payer is sent back to.</param>
+/// <param name="AutoReturn">The value that sends the payer back on their own, for example <c>approved</c>.</param>
+/// <param name="Expires">Whether the preference stops being payable at a date.</param>
+/// <param name="ExpirationDateFrom">The moment the preference becomes payable, an ISO 8601 date with offset.</param>
+/// <param name="ExpirationDateTo">The moment the preference stops being payable, an ISO 8601 date with offset.</param>
+internal sealed record MercadoPagoNewPreferenceWire(
+    [property: JsonPropertyName("items")] IReadOnlyList<MercadoPagoItemWire> Items,
+    [property: JsonPropertyName("external_reference")] string ExternalReference,
+    [property: JsonPropertyName("back_urls")] MercadoPagoBackUrlsWire BackUrls,
+    [property: JsonPropertyName("auto_return")] string AutoReturn,
+    [property: JsonPropertyName("expires")] bool Expires,
+    [property: JsonPropertyName("expiration_date_from")] string ExpirationDateFrom,
+    [property: JsonPropertyName("expiration_date_to")] string ExpirationDateTo);

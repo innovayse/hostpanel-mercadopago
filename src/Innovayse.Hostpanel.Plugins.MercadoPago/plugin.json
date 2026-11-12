@@ -1,0 +1,99 @@
+{
+  "manifestVersion": 2,
+  "id": "mercadopago",
+  "name": "Mercado Pago",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Payments through Mercado Pago Checkout Pro with cards, cash and local methods across Latin America, with refunds.",
+  "type": "Payment",
+  "category": "Payment Gateways",
+  "color": "#009EE3",
+  "tags": ["payments", "checkout", "mercadopago", "latin-america", "cards"],
+  "icon": "assets/icon.svg",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.MercadoPago.Application.MercadoPagoPaymentGateway",
+  "sdkVersion": "1.0",
+  "license": "Proprietary",
+  "minHostVersion": "0.4.0",
+  "permissions": [],
+  "documentationUrl": "https://github.com/innovayse/hostpanel-mercadopago#readme",
+  "supportUrl": "https://github.com/innovayse/hostpanel-mercadopago/issues",
+  "showInIntegrations": true,
+  "integrationsCategory": "Payment Gateways",
+  "settings": [
+    {
+      "key": "mode",
+      "label": "setting.mode",
+      "type": "select",
+      "required": true,
+      "default": "test",
+      "description": "setting.mode.help",
+      "options": [
+        { "value": "test", "label": "Test (test user, no real money)" },
+        { "value": "live", "label": "Live (real money)" }
+      ]
+    },
+    {
+      "key": "test_access_token",
+      "label": "setting.testAccessToken",
+      "type": "secret",
+      "required": false,
+      "description": "setting.testAccessToken.help"
+    },
+    {
+      "key": "live_access_token",
+      "label": "setting.liveAccessToken",
+      "type": "secret",
+      "required": false,
+      "description": "setting.liveAccessToken.help"
+    },
+    {
+      "key": "currency",
+      "label": "setting.currency",
+      "type": "select",
+      "required": true,
+      "default": "ARS",
+      "description": "setting.currency.help",
+      "options": [
+        { "value": "ARS", "label": "ARS" },
+        { "value": "BRL", "label": "BRL" },
+        { "value": "CLP", "label": "CLP" },
+        { "value": "COP", "label": "COP" },
+        { "value": "MXN", "label": "MXN" },
+        { "value": "PEN", "label": "PEN" },
+        { "value": "UYU", "label": "UYU" }
+      ]
+    }
+  ],
+  "locales": {
+    "en": {
+      "setting.mode": "Mode",
+      "setting.mode.help": "Test uses the access token of a Mercado Pago test user and moves no real money. Switch to Live only when the production access token is saved.",
+      "setting.testAccessToken": "Test access token",
+      "setting.testAccessToken.help": "The access token of a test seller account, from Your integrations, Test accounts in the Mercado Pago developer panel. Used while the mode is Test. It must differ from the live access token.",
+      "setting.liveAccessToken": "Live access token",
+      "setting.liveAccessToken.help": "The production access token of your application, from Your integrations, Production credentials, starting with APP_USR-. Used while the mode is Live.",
+      "setting.currency": "Currency",
+      "setting.currency.help": "The one currency this plugin charges in. It must be the currency of your Mercado Pago account's country. Invoices in any other currency are not offered Mercado Pago."
+    },
+    "ru": {
+      "setting.mode": "Режим",
+      "setting.mode.help": "Режим Test использует токен доступа тестового пользователя Mercado Pago и не двигает деньги. Переключайтесь на Live только после сохранения боевого токена.",
+      "setting.testAccessToken": "Тестовый токен доступа",
+      "setting.testAccessToken.help": "Токен доступа тестового аккаунта продавца из раздела Your integrations, Test accounts панели разработчика Mercado Pago. Используется в режиме Test. Должен отличаться от боевого токена.",
+      "setting.liveAccessToken": "Боевой токен доступа",
+      "setting.liveAccessToken.help": "Боевой токен доступа вашего приложения из раздела Your integrations, Production credentials, начинается с APP_USR-. Используется в режиме Live.",
+      "setting.currency": "Валюта",
+      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Это должна быть валюта страны вашего аккаунта Mercado Pago. Счета в другой валюте не получают Mercado Pago."
+    },
+    "hy": {
+      "setting.mode": "Ռեժիմ",
+      "setting.mode.help": "Test ռեժիմը օգտագործում է Mercado Pago-ի թեստային օգտատիրոջ հասանելիության տոկենը և գումար չի տեղափոխում։ Live անցեք միայն իրական տոկենը պահելուց հետո։",
+      "setting.testAccessToken": "Թեստային հասանելիության տոկեն",
+      "setting.testAccessToken.help": "Վաճառողի թեստային հաշվի հասանելիության տոկենը Mercado Pago-ի մշակողի վահանակի Your integrations, Test accounts բաժնից։ Օգտագործվում է Test ռեժիմում։ Այն պետք է տարբերվի իրական տոկենից։",
+      "setting.liveAccessToken": "Իրական հասանելիության տոկեն",
+      "setting.liveAccessToken.help": "Ձեր հավելվածի արտադրական հասանելիության տոկենը Your integrations, Production credentials բաժնից, սկսվում է APP_USR-ով։ Օգտագործվում է Live ռեժիմում։",
+      "setting.currency": "Արժույթ",
+      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է լինի ձեր Mercado Pago հաշվի երկրի արժույթը։ Այլ արժույթով հաշիվներին Mercado Pago չի առաջարկվում։"
+    }
+  }
+}
