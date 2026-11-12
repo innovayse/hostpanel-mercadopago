@@ -163,6 +163,26 @@ public sealed class MercadoPagoConfigurationTests
     }
 
     /// <summary>
+    /// A refund takes the token that looks like a production one in the test mode as it is, like a status read: it
+    /// starts no payment, so the kind of account is checked only when a payment starts and never at a refund.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_InTestMode_AcceptsAProductionLookingToken_WithoutReadingTheAccount()
+    {
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken)
+            .Payments(MercadoPagoSamples.Payment())
+            .RefundCreated();
+        var refund = new RefundInstruction(MercadoPagoSamples.OrderReference, 400, "refund-1", AlreadyRefundedMinor: 0);
+
+        await harness.Gateway.RefundAsync(refund, CancellationToken.None);
+
+        harness.AssertEveryCallUsed("Bearer " + TestSellerToken);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, MercadoPagoSamples.AccountPath));
+    }
+
+    /// <summary>
     /// A token that looks like a production one in the test mode starts a payment only after the account says it is a
     /// test user: the account is read first, with that token, and then the preference is made.
     /// </summary>

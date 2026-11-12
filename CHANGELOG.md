@@ -6,6 +6,15 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Tests only, the behaviour of the plugin is the same. A connection that breaks while the body of an answer is read is
+  now tested with a body stream that throws, and an answer that announces more than 4 MiB is tested with a body that
+  must not be read, so dropping the length check fails a test. A refund is tested to read no account, like a status
+  read.
+- The README lists, among the assumptions to verify in the sandbox, that the kind of account is checked only when a
+  payment starts, and says what to check about it.
+
 ## [1.0.0] - 2026-11-12
 
 ### Added

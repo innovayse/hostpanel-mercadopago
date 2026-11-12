@@ -287,10 +287,7 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
         try
         {
             // The headers come first, so an answer that is too long is refused before any of it is read.
-            using var response = await _http.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                linked.Token);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
             EnsureServedByMercadoPago(response, operation);
             var text = await ReadBoundedAsync(response.Content, linked.Token);
             if (response.IsSuccessStatusCode)

@@ -256,9 +256,16 @@ against canned answers. Confirm it with a test user before going live:
   sources to check it against are the documentation of the users resource of the Mercado Libre developer platform, which
   lists the tags of a user and names `test_user` among them, and the documentation of the test users that platform
   creates (`POST /users/test_user`); neither has been confirmed to describe a Checkout Pro test seller. If the tag
-  differs, test mode refuses to start payments with an `APP_USR-` token, which is safe but unusable until the
-  constant in
-  `MercadoPagoMapper` is corrected.
+  differs, test mode refuses to start payments with an `APP_USR-` token, which is safe but unusable until the constant
+  in `MercadoPagoMapper` is corrected.
+- **To watch during the sandbox check: the kind of account is checked only when a payment starts.** The account read
+  (`GET /users/me`) runs before the first preference of a payment and nowhere else. A status read and a refund send the
+  saved token of the mode as it is, because they start no payment, and stay in their mode through the `live_mode` flag
+  of each payment (above). So when the token of a mode is replaced by one of the other kind after payments exist, the
+  plugin does not notice it by itself. With a test buyer, start a payment in each mode, then save a token of the other
+  kind, read the status of that order and ask for a refund of it. Confirm that the order is not reported as paid by a
+  payment of the other mode and that no refund is sent for it. If a swapped token can still read or refund, the account
+  check would have to run on those two calls too, which is a change of the plugin and not of a setting.
 - **Unverified: the host of the account read.** The plugin calls `GET https://api.mercadopago.com/users/me`, the only
   host it is allowed to call. The users resource is documented on the Mercado Libre platform, whose API host is
   `api.mercadolibre.com`. Confirm that `api.mercadopago.com/users/me` answers with the same user object, `tags`

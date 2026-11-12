@@ -89,9 +89,7 @@ public sealed class MercadoPagoRequestsTests
         Assert.Equal(
             new[] { "success", "pending", "failure" },
             backUrls.EnumerateObject().Select(p => p.Name).ToArray());
-        Assert.All(
-            backUrls.EnumerateObject(),
-            url => Assert.Equal("https://panel.example/i/1", url.Value.GetString()));
+        Assert.All(backUrls.EnumerateObject(), url => Assert.Equal("https://panel.example/i/1", url.Value.GetString()));
     }
 
     /// <summary>The refund body holds the amount and nothing else.</summary>

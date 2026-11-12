@@ -23,6 +23,14 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 /// <see langword="true"/> to send the body from a stream with no known length, so the answer carries no
 /// <c>Content-Length</c>.
 /// </param>
+/// <param name="BodyThrows">
+/// An exception the body stream throws as soon as it is read, standing for a connection that breaks while the answer
+/// is received; <see langword="null"/> for a body that reads normally.
+/// </param>
+/// <param name="AnnouncedLength">
+/// The <c>Content-Length</c> a body that throws announces, so the client can be shown a long answer without one being
+/// built; <see langword="null"/> for none.
+/// </param>
 internal sealed record FakeReply(
     HttpStatusCode Status,
     string Body,
@@ -30,4 +38,6 @@ internal sealed record FakeReply(
     string? RequestId = null,
     string? ServedFrom = null,
     bool Hangs = false,
-    bool Unsized = false);
+    bool Unsized = false,
+    Exception? BodyThrows = null,
+    long? AnnouncedLength = null);
