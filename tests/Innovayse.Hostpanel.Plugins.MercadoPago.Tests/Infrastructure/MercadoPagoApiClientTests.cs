@@ -92,6 +92,7 @@ public sealed class MercadoPagoApiClientTests
     public async Task FindPaymentsAsync_ReadsTheStatusWordExactly()
     {
         var handler = SearchAnswering(
+            MercadoPagoSamples.Search(
                 MercadoPagoSamples.Payment("in_process"),
                 MercadoPagoSamples.Payment("In_Process", id: "1")));
 
