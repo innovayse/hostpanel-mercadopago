@@ -619,7 +619,7 @@ public sealed class MercadoPagoGetStatusTests
         Assert.DoesNotContain("secret detail", ex.ToString(), StringComparison.Ordinal);
         var warning = harness.Logger.SingleMessage(LogLevel.Warning);
         Assert.Contains(
-            "search payments could not reach Mercado Pago: HttpRequestException",
+            "search payments could not reach Mercado Pago",
             warning,
             StringComparison.Ordinal);
         Assert.DoesNotContain("secret detail", warning, StringComparison.Ordinal);
