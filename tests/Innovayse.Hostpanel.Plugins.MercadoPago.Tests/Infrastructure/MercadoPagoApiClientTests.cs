@@ -1,4 +1,5 @@
 using System.Net;
+using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
@@ -6,6 +7,7 @@ using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Infrastructure;
 
@@ -20,11 +22,18 @@ public sealed class MercadoPagoApiClientTests
     /// <summary>Builds a client against a fake Mercado Pago.</summary>
     /// <param name="handler">The fake Mercado Pago.</param>
     /// <param name="logger">The logger the client writes to; none for one that forgets.</param>
+    /// <param name="time">The clock that runs the timeout; none for one that stands still.</param>
     /// <returns>The client.</returns>
-    private static MercadoPagoApiClient CreateClient(FakeHttpMessageHandler handler, ILogger? logger = null)
+    private static MercadoPagoApiClient CreateClient(
+        FakeHttpMessageHandler handler,
+        ILogger? logger = null,
+        TimeProvider? time = null)
     {
         return new MercadoPagoApiClient(
-            new HttpClient(handler), GatewayHarness.TestToken, logger ?? NullLogger.Instance);
+            new HttpClient(handler),
+            GatewayHarness.TestToken,
+            logger ?? NullLogger.Instance,
+            time ?? new FakeTimeProvider(MercadoPagoSamples.Instant));
     }
 
     /// <summary>Builds a fake Mercado Pago whose payment search answers with a body.</summary>
@@ -83,8 +92,8 @@ public sealed class MercadoPagoApiClientTests
     public async Task FindPaymentsAsync_ReadsTheStatusWordExactly()
     {
         var handler = SearchAnswering(
-            MercadoPagoSamples.Search(
-                MercadoPagoSamples.Payment("in_process"), MercadoPagoSamples.Payment("In_Process", id: "1")));
+                MercadoPagoSamples.Payment("in_process"),
+                MercadoPagoSamples.Payment("In_Process", id: "1")));
 
         var payments = await CreateClient(handler)
             .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
@@ -195,19 +204,25 @@ public sealed class MercadoPagoApiClientTests
             .FindPreferencesAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
 
         Assert.Equal(2, preferences.Count);
-        Assert.True(preferences[0].HasExpired(FixedTimeProvider.Instant));
-        Assert.False(preferences[1].HasExpired(FixedTimeProvider.Instant));
+        Assert.True(preferences[0].HasExpired(MercadoPagoSamples.Instant));
+        Assert.False(preferences[1].HasExpired(MercadoPagoSamples.Instant));
         Assert.Equal("100-abc", preferences[0].Id);
     }
 
-    /// <summary>A preference search that does not state a total is raised as an incomplete list.</summary>
+    /// <summary>
+    /// The preference search states its total at the top level, not in a paging block: an answer without it, or with
+    /// the total only where the payment search puts it, cannot be proven complete and is raised.
+    /// </summary>
+    /// <param name="body">The body of the answer.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
-    [Fact]
-    public async Task FindPreferencesAsync_RaisesAnAnswerWithoutAPagingTotal()
+    [Theory]
+    [InlineData("{\"elements\":[]}")]
+    [InlineData("{\"total\":null,\"elements\":[]}")]
+    [InlineData("{\"paging\":{\"total\":0},\"elements\":[]}")]
+    public async Task FindPreferencesAsync_RaisesAnAnswerWithoutATopLevelTotal(string body)
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.PreferenceSearchPath, HttpStatusCode.OK, "{\"elements\":[]}");
+        handler.Reply(HttpMethod.Get, MercadoPagoSamples.PreferenceSearchPath, HttpStatusCode.OK, body);
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => CreateClient(handler)
@@ -215,6 +230,160 @@ public sealed class MercadoPagoApiClientTests
 
         Assert.Equal(MercadoPagoFailureKind.IncompleteList, ex.Kind);
         Assert.Equal("Mercado Pago search preferences failed: the result list is incomplete.", ex.Message);
+    }
+
+    /// <summary>A preference search whose total is larger than the elements it holds is raised.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task FindPreferencesAsync_RaisesAPageSmallerThanItsTotal()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Get,
+            MercadoPagoSamples.PreferenceSearchPath,
+            HttpStatusCode.OK,
+            "{\"total\":2,\"next_offset\":1,\"elements\":[" + MercadoPagoSamples.PreferenceEntry(null) + "]}");
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler)
+                .FindPreferencesAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.IncompleteList, ex.Kind);
+    }
+
+    /// <summary>A preference search with a total of zero and no elements is an empty list.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task FindPreferencesAsync_ReadsAMissingElementListAsEmpty_WhenTheTotalIsZero()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(HttpMethod.Get, MercadoPagoSamples.PreferenceSearchPath, HttpStatusCode.OK, "{\"total\":0}");
+
+        var preferences = await CreateClient(handler)
+            .FindPreferencesAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Empty(preferences);
+    }
+
+    /// <summary>The payment search keeps its total in the paging block: a top level total does not count.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task FindPaymentsAsync_RaisesATopLevelTotal_InPlaceOfThePagingBlock()
+    {
+        var handler = SearchAnswering("{\"total\":0,\"results\":[]}");
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.IncompleteList, ex.Kind);
+    }
+
+    /// <summary>
+    /// A property name is matched with its case: a name in another case reads as a missing member, here the whole
+    /// paging block, so the answer is raised as incomplete and not read as the member the plugin looks for.
+    /// </summary>
+    /// <param name="body">The body of the answer.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("{\"Paging\":{\"total\":0},\"results\":[]}")]
+    [InlineData("{\"paging\":{\"Total\":0},\"results\":[]}")]
+    [InlineData("{\"PAGING\":{\"TOTAL\":1},\"RESULTS\":[]}")]
+    public async Task FindPaymentsAsync_ReadsAPropertyNameInAnotherCaseAsMissing(string body)
+    {
+        var handler = SearchAnswering(body);
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.IncompleteList, ex.Kind);
+    }
+
+    /// <summary>A payment member in another case is missing too: the status reads as unknown, not approved.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task FindPaymentsAsync_ReadsAMemberInAnotherCaseAsMissing_ForAPayment()
+    {
+        var handler = SearchAnswering(
+            "{\"paging\":{\"total\":1},\"results\":[{\"Id\":1,\"Status\":\"approved\",\"live_mode\":true}]}");
+
+        var payments = await CreateClient(handler)
+            .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        var payment = Assert.Single(payments);
+        Assert.Null(payment.Id);
+        Assert.Null(payment.Status);
+        Assert.Equal(MercadoPagoPaymentStatus.Unknown, payment.State);
+        Assert.True(payment.LiveMode);
+    }
+
+    /// <summary>An entry of a list that is empty is not skipped: the answer is not the one the call promises.</summary>
+    /// <param name="body">The body of the payment search answer.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("{\"paging\":{\"total\":1},\"results\":[null]}")]
+    [InlineData("{\"paging\":{\"total\":2},\"results\":[null,{\"id\":1}]}")]
+    public async Task FindPaymentsAsync_RaisesAnEmptyEntry(string body)
+    {
+        var handler = SearchAnswering(body);
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+    }
+
+    /// <summary>An empty entry among the preferences is raised too.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task FindPreferencesAsync_RaisesAnEmptyEntry()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Get,
+            MercadoPagoSamples.PreferenceSearchPath,
+            HttpStatusCode.OK,
+            "{\"total\":1,\"elements\":[null]}");
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler)
+                .FindPreferencesAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+    }
+
+    /// <summary>An empty entry among the refunds is raised, and an answer that is not a list is raised.</summary>
+    /// <param name="body">The body of the refund list answer.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("[null]")]
+    [InlineData("[{\"id\":1,\"amount\":4,\"status\":\"approved\"},null]")]
+    [InlineData("{\"id\":1,\"amount\":4,\"status\":\"approved\"}")]
+    public async Task FindRefundsAsync_RaisesAnEmptyEntryAndAnAnswerThatIsNotAList(string body)
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(HttpMethod.Get, MercadoPagoSamples.RefundsPath, HttpStatusCode.OK, body);
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindRefundsAsync(MercadoPagoSamples.PaymentId, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+    }
+
+    /// <summary>A name in another case is missing in an account too: its tags are not read.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task ReadAccountAsync_ReadsTheTagsInAnotherCaseAsMissing()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Get,
+            MercadoPagoSamples.AccountPath,
+            HttpStatusCode.OK,
+            "{\"id\":1,\"Tags\":[\"test_user\"]}");
+
+        var account = await CreateClient(handler).ReadAccountAsync(CancellationToken.None);
+
+        Assert.False(account.IsTestUser);
     }
 
     /// <summary>An account is a test user only when its tags say so, exactly.</summary>
@@ -287,10 +456,17 @@ public sealed class MercadoPagoApiClientTests
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(
-            HttpMethod.Post, MercadoPagoSamples.RefundsPath, HttpStatusCode.Created, MercadoPagoSamples.Refund());
+            HttpMethod.Post,
+            MercadoPagoSamples.RefundsPath,
+            HttpStatusCode.Created,
+            MercadoPagoSamples.Refund());
 
         var refund = await CreateClient(handler).CreateRefundAsync(
-            MercadoPagoSamples.PaymentId, Pesos, 400, "key-1", CancellationToken.None);
+            MercadoPagoSamples.PaymentId,
+            Pesos,
+            400,
+            "key-1",
+            CancellationToken.None);
 
         var sent = Assert.Single(handler.Requests);
         Assert.Equal("key-1", sent.Headers[MercadoPagoSamples.IdempotencyHeader]);
@@ -360,7 +536,10 @@ public sealed class MercadoPagoApiClientTests
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.BadRequest, MercadoPagoSamples.Error(code));
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            HttpStatusCode.BadRequest,
+            MercadoPagoSamples.Error(code));
         var logger = new CapturingLogger<MercadoPagoApiClient>();
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
@@ -382,7 +561,10 @@ public sealed class MercadoPagoApiClientTests
         var code = new string('a', MercadoPagoText.MaxIdentifierLength);
         var handler = new FakeHttpMessageHandler();
         handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.BadRequest, MercadoPagoSamples.Error(code));
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            HttpStatusCode.BadRequest,
+            MercadoPagoSamples.Error(code));
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -426,7 +608,10 @@ public sealed class MercadoPagoApiClientTests
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.BadGateway, "<html>bad gateway</html>");
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            HttpStatusCode.BadGateway,
+            "<html>bad gateway</html>");
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -455,7 +640,10 @@ public sealed class MercadoPagoApiClientTests
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, (HttpStatusCode)status, MercadoPagoSamples.Error());
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            (HttpStatusCode)status,
+            MercadoPagoSamples.Error());
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -521,7 +709,9 @@ public sealed class MercadoPagoApiClientTests
         HttpStatusCode? httpStatus = status == 0 ? null : (HttpStatusCode)status;
 
         var ex = new MercadoPagoApiException(
-            MercadoPagoOperations.CreateRefund, Enum.Parse<MercadoPagoFailureKind>(kind), httpStatus);
+            MercadoPagoOperations.CreateRefund,
+            Enum.Parse<MercadoPagoFailureKind>(kind),
+            httpStatus);
 
         Assert.Equal(expected, ex.Message);
     }
@@ -534,6 +724,235 @@ public sealed class MercadoPagoApiClientTests
             () => new MercadoPagoApiException(MercadoPagoOperations.CreateRefund, (MercadoPagoFailureKind)0));
     }
 
+    /// <summary>
+    /// A call that gets no answer ends as a transport failure once the timeout has passed on the client's clock, and
+    /// not a moment before.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Timeout_EndsAHangingCall_AsATransportFailure_OnTheInjectedClock()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Hang(HttpMethod.Get, MercadoPagoSamples.SearchPath);
+        var clock = new FakeTimeProvider(MercadoPagoSamples.Instant);
+        var logger = new CapturingLogger<MercadoPagoApiClient>();
+        var call = CreateClient(handler, logger, clock)
+            .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+        await handler.Hanging;
+
+        clock.Advance(TimeSpan.FromSeconds(29));
+        Assert.False(call.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(() => call);
+
+        Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
+        Assert.Equal("Mercado Pago search payments timed out", logger.SingleMessage(LogLevel.Warning));
+    }
+
+    /// <summary>A cancellation the caller asked for stays a cancellation and is never turned into a failure.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Cancellation_ByTheCaller_StaysACancellation()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Hang(HttpMethod.Get, MercadoPagoSamples.SearchPath);
+        using var cancellation = new CancellationTokenSource();
+        var call = CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, cancellation.Token);
+        await handler.Hanging;
+
+        await cancellation.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+    }
+
+    /// <summary>
+    /// An answer longer than the limit is refused, whether it announces its length or sends it with none, and it is
+    /// never read as JSON.
+    /// </summary>
+    /// <param name="unsized">Whether the body is sent without a known length.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Answer_LongerThanTheLimit_IsAnUnexpectedAnswer(bool unsized)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var body = new string(' ', MercadoPagoApiClient.MaxResponseBytes + 1);
+        if (unsized)
+        {
+            handler.ReplyUnsized(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, body);
+        }
+        else
+        {
+            handler.Reply(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, body);
+        }
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+        Assert.Equal("Mercado Pago search payments failed: unexpected answer.", ex.Message);
+    }
+
+    /// <summary>An answer of exactly the limit is still read.</summary>
+    /// <param name="unsized">Whether the body is sent without a known length.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Answer_OfExactlyTheLimit_IsRead(bool unsized)
+    {
+        const string prefix = "{\"paging\":{\"total\":0},\"results\":[],\"pad\":\"";
+        const string suffix = "\"}";
+        var body = prefix + new string('a', MercadoPagoApiClient.MaxResponseBytes - prefix.Length - suffix.Length)
+            + suffix;
+        var handler = new FakeHttpMessageHandler();
+        if (unsized)
+        {
+            handler.ReplyUnsized(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, body);
+        }
+        else
+        {
+            handler.Reply(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, body);
+        }
+
+        var payments = await CreateClient(handler)
+            .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(MercadoPagoApiClient.MaxResponseBytes, body.Length);
+        Assert.Empty(payments);
+    }
+
+    /// <summary>
+    /// A failure answer longer than the limit is still a failure of its status: its body is dropped, so no error code
+    /// is reported.
+    /// </summary>
+    /// <param name="unsized">Whether the body is sent without a known length.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Failure_WithABodyLongerThanTheLimit_IsReportedByItsStatus(bool unsized)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var body = new string('a', MercadoPagoApiClient.MaxResponseBytes + 1);
+        if (unsized)
+        {
+            handler.ReplyUnsized(
+                HttpMethod.Get,
+                MercadoPagoSamples.SearchPath,
+                HttpStatusCode.ServiceUnavailable,
+                body);
+        }
+        else
+        {
+            handler.Reply(HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.ServiceUnavailable, body);
+        }
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Unavailable, ex.Kind);
+        Assert.Null(ex.ErrorCode);
+    }
+
+    /// <summary>
+    /// An answer that finally came from anywhere but the API host over https, as after a redirect, is refused even
+    /// when its body is what the call promises.
+    /// </summary>
+    /// <param name="servedFrom">The address the answer claims to come from.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("https://evil.example/v1/payments/search")]
+    [InlineData("http://api.mercadopago.com/v1/payments/search")]
+    [InlineData("https://api.mercadopago.com:8443/v1/payments/search")]
+    [InlineData("https://api.mercadopago.com.evil.example/v1/payments/search")]
+    [InlineData("https://www.mercadopago.com/v1/payments/search")]
+    public async Task Answer_ServedFromAnotherAddress_IsAnUnexpectedAnswer(string servedFrom)
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.ReplyServedFrom(HttpMethod.Get, MercadoPagoSamples.SearchPath, servedFrom, MercadoPagoSamples.Search());
+        var logger = new CapturingLogger<MercadoPagoApiClient>();
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler, logger)
+                .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+        Assert.DoesNotContain("evil", logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
+    }
+
+    /// <summary>An answer that comes from the API host is accepted, in whatever case the host is written.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Answer_ServedFromTheApiHost_IsAccepted()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.ReplyServedFrom(
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            "https://API.MercadoPago.com/v1/payments/search",
+            MercadoPagoSamples.Search());
+
+        var payments = await CreateClient(handler)
+            .FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Empty(payments);
+    }
+
+    /// <summary>A connection that breaks while the body is read is a transport failure, with no text of it.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task Transport_ABrokenStream_KeepsTheTextOfTheBrokenExceptionOut()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Fail(HttpMethod.Get, MercadoPagoSamples.SearchPath, new IOException("connection reset SECRET"));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).FindPaymentsAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
+        Assert.DoesNotContain("SECRET", ex.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>A preference is created with the typed body and the preference is read from the answer.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePreferenceAsync_SendsTheBodyAndReadsThePreference()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Post,
+            MercadoPagoSamples.PreferencesPath,
+            HttpStatusCode.Created,
+            MercadoPagoSamples.Preference());
+        var instruction = new PaymentInstruction("INV-1", 1050, "https://panel.example/i/1", "Hosting", null);
+
+        var preference = await CreateClient(handler)
+            .CreatePreferenceAsync(instruction, Pesos, MercadoPagoSamples.Instant, CancellationToken.None);
+
+        var sent = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, sent.Method);
+        Assert.Equal("application/json; charset=utf-8", sent.Headers["Content-Type"]);
+        Assert.Equal(MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant), sent.Body);
+        Assert.Equal("100-abc", preference.Id);
+        Assert.Equal(MercadoPagoSamples.CheckoutUrl, preference.CheckoutUrl);
+    }
+
+    /// <summary>A success answer whose JSON is null is an unexpected answer, not an empty resource.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task ReadAccountAsync_RaisesAnAnswerThatIsJsonNull()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(HttpMethod.Get, MercadoPagoSamples.AccountPath, HttpStatusCode.OK, "null");
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).ReadAccountAsync(CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, ex.Kind);
+    }
+
     /// <summary>A client cannot be built without a token.</summary>
     /// <param name="token">The token.</param>
     [Theory]
@@ -541,6 +960,7 @@ public sealed class MercadoPagoApiClientTests
     [InlineData(" ")]
     public void Constructor_RefusesABlankToken(string token)
     {
-        Assert.Throws<ArgumentException>(() => new MercadoPagoApiClient(new HttpClient(), token, NullLogger.Instance));
+        Assert.Throws<ArgumentException>(
+            () => new MercadoPagoApiClient(new HttpClient(), token, NullLogger.Instance, TimeProvider.System));
     }
 }

@@ -16,8 +16,9 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 /// trusted and the status is pending.
 /// </param>
 /// <param name="AllAttemptsClosed">
-/// <see langword="true"/> when no payment took money and none can still end in money: there is no payment, or every one
-/// was rejected, cancelled or charged back. Only then can an expired checkout page end the order.
+/// <see langword="true"/> when no payment can still end in money: there is no payment, or every one was rejected,
+/// cancelled or charged back, or refunded in full (several of them). Only then can an expired checkout page end the
+/// order.
 /// </param>
 internal sealed record MercadoPagoStatusReading(
     GatewayPaymentStatus Status,

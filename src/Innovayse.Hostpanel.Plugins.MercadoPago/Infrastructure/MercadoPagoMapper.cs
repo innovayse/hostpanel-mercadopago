@@ -19,7 +19,7 @@ internal static class MercadoPagoMapper
     {
         return new MercadoPagoPayment(
             MercadoPagoJson.ReadId(wire.Id),
-            wire.Status,
+            MercadoPagoText.AsIdentifier(wire.Status),
             MercadoPagoStatusWords.ReadPayment(wire.Status),
             wire.ExternalReference,
             wire.CurrencyId,

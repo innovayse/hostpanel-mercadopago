@@ -17,7 +17,8 @@ internal static class MercadoPagoPaymentStatusMapper
     /// known currency with a positive amount that reads exactly. Any other answer for a payment that took money (two
     /// approved payments, a payment that does not check out) is pending and flagged, so a half-readable answer never
     /// pays an invoice. An order whose only money-taking payment was refunded in full is declined, as the host's
-    /// contract says of a refunded payment; a refunded payment beside an approved one is just history. Every other
+    /// contract says of a refunded payment; a refunded payment beside an approved one is just history; several payments
+    /// all refunded in full leave the order pending until its checkout pages have expired. Every other
     /// status is pending, because the payer may try again on the same checkout page; whether that page has expired is
     /// the caller's question, asked only when <see cref="MercadoPagoStatusReading.AllAttemptsClosed"/> says no payment
     /// can still end in money.
@@ -37,7 +38,10 @@ internal static class MercadoPagoPaymentStatusMapper
         if (tookMoney.Count == 0)
         {
             return new MercadoPagoStatusReading(
-                Pending(payments.FirstOrDefault()?.Status), null, false, payments.All(p => p.IsClosed()));
+                Pending(payments.FirstOrDefault()?.Status),
+                null,
+                false,
+                payments.All(p => p.IsClosed()));
         }
 
         var approved = tookMoney.Where(p => p.State == MercadoPagoPaymentStatus.Approved).ToList();
@@ -53,15 +57,28 @@ internal static class MercadoPagoPaymentStatusMapper
             return new MercadoPagoStatusReading(Paid(proof), tookMoney.Count == 1 ? proof : null, false, false);
         }
 
-        var refundedProof = tookMoney.Count == 1
-            ? MercadoPagoSettlement.TryCreate(tookMoney[0], requestedId, mode)
-            : null;
-        if (refundedProof is null)
+        // No payment is approved: every one that took money was refunded in full, and each must check out on its own.
+        var proofs = tookMoney
+            .Select(p => MercadoPagoSettlement.TryCreate(p, requestedId, mode))
+            .OfType<MercadoPagoSettlement>()
+            .ToList();
+        if (proofs.Count != tookMoney.Count)
         {
             return Distrusted(tookMoney[0].Status);
         }
 
-        return new MercadoPagoStatusReading(Declined(refundedProof.RawStatus), refundedProof, false, false);
+        if (proofs is [var only])
+        {
+            return new MercadoPagoStatusReading(Declined(only.RawStatus), only, false, false);
+        }
+
+        // Several refunded payments leave no single one to aim a refund at, and the money is back with the payer: the
+        // order is over once the checkout pages are gone and no other attempt could still end in money.
+        return new MercadoPagoStatusReading(
+            Pending(proofs[0].RawStatus),
+            null,
+            false,
+            payments.All(p => p.IsClosed() || p.State == MercadoPagoPaymentStatus.Refunded));
     }
 
     /// <summary>

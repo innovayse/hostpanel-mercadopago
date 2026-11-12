@@ -104,7 +104,9 @@ public sealed class MercadoPagoRefundTests
     {
         var harness = HarnessWithoutRefundEndpoint();
         harness.Handler.Fail(
-            HttpMethod.Post, MercadoPagoSamples.RefundsPath, new HttpRequestException("secret detail"));
+            HttpMethod.Post,
+            MercadoPagoSamples.RefundsPath,
+            new HttpRequestException("secret detail"));
         harness.RefundCreated();
 
         var failure = await Assert.ThrowsAsync<MercadoPagoApiException>(
@@ -132,7 +134,9 @@ public sealed class MercadoPagoRefundTests
 
         Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
         Assert.Contains(
-            "create refund timed out", harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
+            "create refund timed out",
+            harness.Logger.SingleMessage(LogLevel.Warning),
+            StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -306,7 +310,9 @@ public sealed class MercadoPagoRefundTests
         Assert.Equal(MercadoPagoFailureKind.RefundUnidentified, ex.Kind);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
         Assert.Contains(
-            "2 accepted refunds of 400", harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
+            "2 accepted refunds of 400",
+            harness.Logger.SingleMessage(LogLevel.Warning),
+            StringComparison.Ordinal);
     }
 
     /// <summary>A refund listed without an id cannot be named, so it is passed over like no refund at all.</summary>
@@ -377,7 +383,8 @@ public sealed class MercadoPagoRefundTests
         var harness = HarnessWith(MercadoPagoSamples.Payment(refunded: refunded));
 
         var reference = await harness.Gateway.RefundAsync(
-            First with { AlreadyRefundedMinor = alreadyRefundedMinor }, CancellationToken.None);
+            First with { AlreadyRefundedMinor = alreadyRefundedMinor },
+            CancellationToken.None);
 
         Assert.Equal(MercadoPagoSamples.RefundId, reference);
         Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
@@ -560,7 +567,8 @@ public sealed class MercadoPagoRefundTests
         var harness = HarnessWith();
 
         var reference = await harness.Gateway.RefundAsync(
-            First with { RefundId = new string('a', 64) }, CancellationToken.None);
+            First with { RefundId = new string('a', 64) },
+            CancellationToken.None);
 
         Assert.Equal(MercadoPagoSamples.RefundId, reference);
     }
@@ -592,7 +600,9 @@ public sealed class MercadoPagoRefundTests
         Assert.DoesNotContain("secret detail", ex.ToString(), StringComparison.Ordinal);
         var warning = harness.Logger.SingleMessage(LogLevel.Warning);
         Assert.Contains(
-            "create refund answered HTTP 400 bad_request (request id req-7)", warning, StringComparison.Ordinal);
+            "create refund answered HTTP 400 bad_request (request id req-7)",
+            warning,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("secret detail", warning, StringComparison.Ordinal);
     }
 

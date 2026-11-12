@@ -27,7 +27,9 @@ internal enum MercadoPagoFailureKind
 
     /// <summary>
     /// Mercado Pago answered with success, but the answer is not the one the call promises: it is not the JSON
-    /// expected, it lacks a field the plugin needs, or it names a checkout address that is not Mercado Pago's own.
+    /// expected, it is longer than the plugin reads, it lists an empty entry, it lacks a field the plugin needs, it
+    /// names a checkout address that is not Mercado Pago's own, or it was served from an address that is not the API
+    /// host.
     /// </summary>
     UnexpectedAnswer = 6,
 

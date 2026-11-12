@@ -15,25 +15,43 @@ public sealed class MercadoPagoPreferenceTests
         return new MercadoPagoPreference("100-abc", "https://www.mercadopago.com.ar/x", expires, expiresAt);
     }
 
-    /// <summary>A preference whose expiry is now or past has expired.</summary>
-    /// <param name="minutesFromNow">How far the expiry is from the clock, in minutes.</param>
+    /// <summary>A preference whose expiry and grace period have both passed has expired.</summary>
+    /// <param name="minutesAfterExpiry">How long ago the expiry was, in minutes.</param>
     [Theory]
-    [InlineData(-60)]
-    [InlineData(0)]
-    public void HasExpired_IsTrue_WhenTheExpiryIsNotAfterNow(int minutesFromNow)
+    [InlineData(60)]
+    [InlineData(61)]
+    [InlineData(60 * 24 * 7)]
+    public void HasExpired_IsTrue_WhenTheGracePeriodAfterTheExpiryHasPassed(int minutesAfterExpiry)
     {
-        var preference = Preference(true, FixedTimeProvider.Instant.AddMinutes(minutesFromNow));
+        var preference = Preference(true, MercadoPagoSamples.Instant.AddMinutes(-minutesAfterExpiry));
 
-        Assert.True(preference.HasExpired(FixedTimeProvider.Instant));
+        Assert.True(preference.HasExpired(MercadoPagoSamples.Instant));
     }
 
-    /// <summary>A preference whose expiry is still ahead has not expired.</summary>
-    [Fact]
-    public void HasExpired_IsFalse_WhenTheExpiryIsAhead()
+    /// <summary>
+    /// A preference that expired less than the grace period ago can still be finished by a payer who opened it in
+    /// time, so it has not expired yet, and neither has one that expires later.
+    /// </summary>
+    /// <param name="minutesAfterExpiry">How long ago the expiry was, in minutes; negative for one still ahead.</param>
+    [Theory]
+    [InlineData(59)]
+    [InlineData(1)]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void HasExpired_IsFalse_WhileTheGracePeriodRuns_OrTheExpiryIsAhead(int minutesAfterExpiry)
     {
-        var preference = Preference(true, FixedTimeProvider.Instant.AddMinutes(1));
+        var preference = Preference(true, MercadoPagoSamples.Instant.AddMinutes(-minutesAfterExpiry));
 
-        Assert.False(preference.HasExpired(FixedTimeProvider.Instant));
+        Assert.False(preference.HasExpired(MercadoPagoSamples.Instant));
+    }
+
+    /// <summary>The grace period is one hour, so a page that expired half an hour ago is not yet gone.</summary>
+    [Fact]
+    public void ExpiryGrace_IsOneHour()
+    {
+        Assert.Equal(TimeSpan.FromHours(1), MercadoPagoPreference.ExpiryGrace);
+        var preference = Preference(true, MercadoPagoSamples.Instant.AddMinutes(-30));
+        Assert.False(preference.HasExpired(MercadoPagoSamples.Instant));
     }
 
     /// <summary>
@@ -49,8 +67,8 @@ public sealed class MercadoPagoPreferenceTests
     [InlineData(null, false)]
     public void HasExpired_IsFalse_WhenTheAnswerIsIncomplete(bool? expires, bool hasMoment)
     {
-        var moment = hasMoment ? FixedTimeProvider.Instant.AddDays(-1) : (DateTimeOffset?)null;
+        var moment = hasMoment ? MercadoPagoSamples.Instant.AddDays(-1) : (DateTimeOffset?)null;
 
-        Assert.False(Preference(expires, moment).HasExpired(FixedTimeProvider.Instant));
+        Assert.False(Preference(expires, moment).HasExpired(MercadoPagoSamples.Instant));
     }
 }

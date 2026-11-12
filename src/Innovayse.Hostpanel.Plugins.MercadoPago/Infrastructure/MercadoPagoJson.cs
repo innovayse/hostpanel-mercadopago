@@ -10,6 +10,13 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
 /// </summary>
 internal static class MercadoPagoJson
 {
+    /// <summary>
+    /// How every JSON text this plugin reads or writes is handled: plain defaults. A property name is matched exactly,
+    /// with its case, as the wire records spell it with <c>JsonPropertyName</c>, so a name in another case reads as a
+    /// missing member and never as the member the plugin looks for.
+    /// </summary>
+    public static readonly JsonSerializerOptions Options = new();
+
     /// <summary>Reads an id, which Mercado Pago writes as a whole number or as text.</summary>
     /// <param name="element">The member; may be <see langword="null"/> when it was missing or <c>null</c>.</param>
     /// <returns>

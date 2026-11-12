@@ -65,23 +65,18 @@ public sealed class MercadoPagoAccessTokensTests
     }
 
     /// <summary>
-    /// Only a production-looking token in the test mode needs the account to prove it belongs to a test user: test
-    /// credentials never do, and neither does anything in the live mode.
+    /// Only a production-looking token needs its account read to say whether it belongs to a test user, in either
+    /// mode: test credentials never do.
     /// </summary>
-    /// <param name="mode">The mode.</param>
     /// <param name="token">The token.</param>
     /// <param name="expected">Whether the account must be asked.</param>
     [Theory]
-    [InlineData("Test", "APP_USR-123", true)]
-    [InlineData("Test", "TEST-123", false)]
-    [InlineData("Live", "APP_USR-123", false)]
-    [InlineData("Live", "TEST-123", false)]
-    public void NeedsAccountProof_IsTrueOnlyForAProductionLookingTokenInTestMode(
-        string mode,
-        string token,
-        bool expected)
+    [InlineData("APP_USR-123", true)]
+    [InlineData("TEST-123", false)]
+    [InlineData("other", false)]
+    public void NeedsAccountProof_IsTrueOnlyForAProductionLookingToken(string token, bool expected)
     {
-        Assert.Equal(expected, MercadoPagoAccessTokens.NeedsAccountProof(Enum.Parse<MercadoPagoMode>(mode), token));
+        Assert.Equal(expected, MercadoPagoAccessTokens.NeedsAccountProof(token));
     }
 
     /// <summary>A mode that is not defined suits nothing.</summary>

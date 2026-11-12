@@ -286,6 +286,124 @@ public sealed class MercadoPagoGetStatusTests
     }
 
     /// <summary>
+    /// Every payment of the order was refunded in full: the money is back, so once the checkout pages have expired the
+    /// order is declined, and while a page can still be paid it stays pending. The status carries no payment id.
+    /// </summary>
+    /// <param name="expired">Whether the checkout page has expired.</param>
+    /// <param name="state">The name of the expected state.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(true, "Declined")]
+    [InlineData(false, "Pending")]
+    public async Task GetStatusAsync_ForSeveralPaymentsRefundedInFull_IsDeclinedOnceThePagesHaveExpired(
+        bool expired,
+        string state)
+    {
+        var payments = new[]
+        {
+            MercadoPagoSamples.Payment("refunded", refunded: "10.50", id: "1"),
+            MercadoPagoSamples.Payment("refunded", refunded: "10.50", id: "2"),
+        };
+        var harness = expired ? ExpiredHarnessWith(payments) : HarnessWith(payments);
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(Enum.Parse<GatewayPaymentState>(state), status.State);
+        Assert.Null(status.TransactionId);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Get, MercadoPagoSamples.PreferenceSearchPath));
+    }
+
+    /// <summary>
+    /// A refunded payment beside one that may still end in money keeps the order pending, even when the pages have
+    /// expired, and a refunded payment beside a failed attempt does not.
+    /// </summary>
+    /// <param name="other">The status word of the other payment.</param>
+    /// <param name="state">The name of the expected state.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("in_process", "Pending")]
+    [InlineData("pending", "Pending")]
+    [InlineData("rejected", "Declined")]
+    [InlineData("cancelled", "Declined")]
+    public async Task GetStatusAsync_ForTwoRefundedPaymentsAndAnotherAttempt_FollowsTheOtherAttempt(
+        string other,
+        string state)
+    {
+        var harness = ExpiredHarnessWith(
+            MercadoPagoSamples.Payment("refunded", refunded: "10.50", id: "1"),
+            MercadoPagoSamples.Payment("refunded", refunded: "10.50", id: "2"),
+            MercadoPagoSamples.Payment(other, id: "3"));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(Enum.Parse<GatewayPaymentState>(state), status.State);
+    }
+
+    /// <summary>
+    /// Several refunded payments of which one does not check out are not trusted: the order stays pending with a
+    /// warning, and is not declined even though the pages have expired.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ForSeveralRefundedPayments_OneOfAnotherOrder_StaysPendingWithAWarning()
+    {
+        var harness = ExpiredHarnessWith(
+            MercadoPagoSamples.Payment("refunded", refunded: "10.50", id: "1"),
+            MercadoPagoSamples.Payment("refunded", reference: "INV-9999", refunded: "10.50", id: "2"));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+        Assert.Contains(
+            MercadoPagoSamples.OrderReference,
+            harness.Logger.SingleMessage(LogLevel.Warning),
+            StringComparison.Ordinal);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, MercadoPagoSamples.PreferenceSearchPath));
+    }
+
+    /// <summary>
+    /// A checkout page that expired less than the grace period ago can still be finished by a payer who opened it in
+    /// time, so the order stays pending, and it is declined once the grace period has passed on the clock.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_WaitsOutTheGracePeriodAfterThePageExpired_ThenDeclines()
+    {
+        var harness = new GatewayHarness()
+            .Payments()
+            .Preferences(MercadoPagoSamples.PreferenceEntry(MercadoPagoSamples.JustExpired));
+
+        var during = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+        harness.Clock.Advance(TimeSpan.FromMinutes(31));
+        var after = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, during.State);
+        Assert.Equal(GatewayPaymentState.Declined, after.State);
+    }
+
+    /// <summary>
+    /// The raw status handed to the host is bounded: a word that is not a short identifier is dropped whole, so a line
+    /// break or a long text never reaches the host's log, while a status the plugin does not know is still reported.
+    /// </summary>
+    /// <param name="raw">The status word as Mercado Pago wrote it, inside JSON text.</param>
+    /// <param name="expected">The raw status the host gets; <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("something_new", "something_new")]
+    [InlineData("bad\\nINFO forged", null)]
+    [InlineData("two words", null)]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", null)]
+    public async Task GetStatusAsync_BoundsTheRawStatusItHandsToTheHost(string raw, string? expected)
+    {
+        var harness = HarnessWith(MercadoPagoSamples.Payment(raw));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+        Assert.Equal(expected, status.RawStatus);
+    }
+
+    /// <summary>
     /// A payment that may still end in money keeps the order pending, even when every checkout page has expired, and
     /// the pages are not even asked for.
     /// </summary>
@@ -467,7 +585,10 @@ public sealed class MercadoPagoGetStatusTests
     {
         var harness = new GatewayHarness();
         harness.Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, (HttpStatusCode)code, MercadoPagoSamples.Error("not_found"));
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            (HttpStatusCode)code,
+            MercadoPagoSamples.Error("not_found"));
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
@@ -498,7 +619,9 @@ public sealed class MercadoPagoGetStatusTests
         Assert.DoesNotContain("secret detail", ex.ToString(), StringComparison.Ordinal);
         var warning = harness.Logger.SingleMessage(LogLevel.Warning);
         Assert.Contains(
-            "search payments could not reach Mercado Pago: HttpRequestException", warning, StringComparison.Ordinal);
+            "search payments could not reach Mercado Pago: HttpRequestException",
+            warning,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("secret detail", warning, StringComparison.Ordinal);
     }
 
@@ -516,7 +639,9 @@ public sealed class MercadoPagoGetStatusTests
         Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
         Assert.Null(ex.InnerException);
         Assert.Contains(
-            "search payments timed out", harness.Logger.SingleMessage(LogLevel.Warning), StringComparison.Ordinal);
+            "search payments timed out",
+            harness.Logger.SingleMessage(LogLevel.Warning),
+            StringComparison.Ordinal);
     }
 
     /// <summary>A search that holds more payments than the page cannot prove a payment and is raised.</summary>
@@ -559,7 +684,8 @@ public sealed class MercadoPagoGetStatusTests
     /// <param name="body">The body of the preference search answer.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData("{\"paging\":{\"total\":2},\"elements\":[]}")]
+    [InlineData("{\"total\":2,\"elements\":[]}")]
+    [InlineData("{\"paging\":{\"total\":0},\"elements\":[]}")]
     [InlineData("{\"elements\":[]}")]
     public async Task GetStatusAsync_RaisesWhenThePreferenceSearchIsIncomplete(string body)
     {
@@ -588,6 +714,25 @@ public sealed class MercadoPagoGetStatusTests
             () => harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None));
 
         Assert.Equal(MercadoPagoFailureKind.Unavailable, ex.Kind);
+    }
+
+    /// <summary>
+    /// A search that never answers is raised as a transport failure once the clock the gateway hands its client has
+    /// moved past the timeout, and is never read as a declined payment.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_RaisesASearchThatNeverAnswers_AfterTheTimeoutOnTheGatewayClock()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Hang(HttpMethod.Get, MercadoPagoSamples.SearchPath);
+        var call = harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+        await harness.Handler.Hanging;
+
+        harness.Clock.Advance(TimeSpan.FromSeconds(31));
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(() => call);
+        Assert.Equal(MercadoPagoFailureKind.Transport, ex.Kind);
     }
 
     /// <summary>An answer that is not the expected JSON is raised, never read as pending or paid.</summary>

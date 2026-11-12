@@ -11,7 +11,14 @@ public sealed class MercadoPagoPaymentTests
     private static MercadoPagoPayment Payment(string? status)
     {
         return new MercadoPagoPayment(
-            "1", status, MercadoPagoStatusWords.ReadPayment(status), "INV-1", "ARS", 1m, 0m, false);
+            "1",
+            status,
+            MercadoPagoStatusWords.ReadPayment(status),
+            "INV-1",
+            "ARS",
+            1m,
+            0m,
+            false);
     }
 
     /// <summary>A rejected, cancelled or charged back payment is closed: the attempt cannot end in money.</summary>

@@ -4,7 +4,11 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 
 /// <summary>A payment as the plugin understands it, free of any wire format.</summary>
 /// <param name="Id">The Mercado Pago payment id, or <see langword="null"/> when it could not be read.</param>
-/// <param name="Status">The status word exactly as Mercado Pago wrote it, for example <c>approved</c>.</param>
+/// <param name="Status">
+/// The status word as Mercado Pago wrote it, for example <c>approved</c>, when it is a short identifier (see
+/// <see cref="MercadoPagoText.AsIdentifier"/>), otherwise <see langword="null"/>: it reaches the host as a diagnostic
+/// and a log line, so it is bounded.
+/// </param>
 /// <param name="State">The status word read once into this plugin's enum.</param>
 /// <param name="ExternalReference">The reference the plugin gave the order, which ties the payment to it.</param>
 /// <param name="CurrencyCode">The alphabetic currency code of the payment, when Mercado Pago stated it.</param>

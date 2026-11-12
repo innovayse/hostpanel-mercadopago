@@ -232,7 +232,51 @@ public sealed class MercadoPagoConfigurationTests
     {
         var harness = GatewayHarness.With(MercadoPagoConfigKeys.TestAccessToken, TestSellerToken).PreferenceCreated();
         harness.Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.AccountPath, HttpStatusCode.Unauthorized, MercadoPagoSamples.Error());
+            HttpMethod.Get,
+            MercadoPagoSamples.AccountPath,
+            HttpStatusCode.Unauthorized,
+            MercadoPagoSamples.Error());
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Unauthorized, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.PreferencesPath));
+    }
+
+    /// <summary>
+    /// In live mode the account is read too, and an account marked as a test user is refused: the plugin starts no
+    /// payment that would move no money, and the message names the setting and not the token.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_InLiveMode_RefusesAnAccountThatIsATestUser()
+    {
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.Mode, "live")
+            .Account("seller", TestUserTag)
+            .PreferenceCreated();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Contains(MercadoPagoConfigKeys.LiveAccessToken, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(GatewayHarness.LiveToken, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.PreferencesPath));
+        harness.AssertEveryCallUsed(GatewayHarness.LiveAuthorization);
+    }
+
+    /// <summary>In live mode an account that cannot be read starts no payment either.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_InLiveMode_RaisesWhenTheAccountCannotBeRead()
+    {
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, "live").PreferenceCreated();
+        harness.Handler.Reply(
+            HttpMethod.Get,
+            MercadoPagoSamples.AccountPath,
+            HttpStatusCode.Forbidden,
+            MercadoPagoSamples.Error());
 
         var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
             () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));

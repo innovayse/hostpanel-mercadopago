@@ -17,9 +17,10 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 /// the order number. The plugin searches the payments of that reference when the host asks for the status, and refunds
 /// a payment on request. It has no webhook: settlement is the host's polling of <see cref="GetStatusAsync"/>, which
 /// always reads Mercado Pago's own state. The checkout page expires after a fixed time, and the plugin reports an order
-/// as declined only when its payment was refunded in full or when every checkout page of the order has expired and no
-/// payment is left that could still end in money; while the payer can still pay it stays pending. Configured from the
-/// admin Integrations page through the <c>integration:mercadopago:*</c> settings.
+/// as declined only when its payment was refunded in full or when every checkout page of the order has expired (past
+/// a short grace period, see <see cref="MercadoPagoPreference.ExpiryGrace"/>) and no payment is left that could still
+/// end in money; while the payer can still pay it stays pending. Configured from the admin Integrations page through
+/// the <c>integration:mercadopago:*</c> settings.
 /// </summary>
 public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlugin
 {
@@ -85,8 +86,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The amount is not above zero.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A setting of the mode is missing or not understood, or a token that looks like a production one is saved for the
-    /// test mode and the account it belongs to is not a test user.
+    /// A setting of the mode is missing or not understood, or the account of a production-looking token does not suit
+    /// the mode (not a test user in the test mode, a test user in the live mode).
     /// </exception>
     /// <exception cref="MercadoPagoApiException">
     /// Mercado Pago refused the call, could not be reached, or named a checkout page that is not its own.
@@ -108,7 +109,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
         var token = ValidatedAccessToken(mode);
         var currency = ConfiguredCurrency();
         var client = BuildClient(token);
-        await EnsureTestAccountAsync(client, mode, token, ct);
+        await EnsureAccountSuitsModeAsync(client, mode, token, ct);
 
         var preference = await client.CreatePreferenceAsync(instruction, currency, _time.GetUtcNow(), ct);
 
@@ -116,7 +117,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
         if (string.IsNullOrEmpty(preference.Id) || !MercadoPagoHosts.IsCheckoutUrl(preference.CheckoutUrl))
         {
             throw new MercadoPagoApiException(
-                MercadoPagoOperations.CreatePreference, MercadoPagoFailureKind.UnexpectedAnswer);
+                MercadoPagoOperations.CreatePreference,
+                MercadoPagoFailureKind.UnexpectedAnswer);
         }
 
         return new PaymentSession(instruction.OrderNumber, preference.CheckoutUrl);
@@ -301,7 +303,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
                 matching.Count,
                 amountMinor);
             throw new MercadoPagoApiException(
-                MercadoPagoOperations.ListRefunds, MercadoPagoFailureKind.RefundUnidentified);
+                MercadoPagoOperations.ListRefunds,
+                MercadoPagoFailureKind.RefundUnidentified);
         }
 
         return earlierId;
@@ -329,34 +332,37 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     }
 
     /// <summary>
-    /// Refuses a token that looks like a production one in the test mode unless the account it belongs to is a test
-    /// user. The prefix cannot tell the two apart, and a payment made with a production token would take real money
-    /// that the plugin could neither report nor refund in test mode.
+    /// Checks that a production-looking token belongs to the kind of account the mode works with. The prefix cannot
+    /// tell a production token from the access token of a test seller account, and a payment made with the wrong one
+    /// would either take real money that the plugin believes is a test, or start payments that move no money in live
+    /// mode.
     /// </summary>
     /// <param name="client">The Mercado Pago client built with the token.</param>
     /// <param name="mode">The configured mode.</param>
     /// <param name="token">The access token; never written to a message.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>A task that completes when the token is accepted.</returns>
-    /// <exception cref="InvalidOperationException">The token is not proven to belong to a test user.</exception>
+    /// <exception cref="InvalidOperationException">The account of the token does not suit the mode.</exception>
     /// <exception cref="MercadoPagoApiException">Mercado Pago could not be asked who owns the token.</exception>
-    private static async Task EnsureTestAccountAsync(
+    private static async Task EnsureAccountSuitsModeAsync(
         IMercadoPagoApi client,
         MercadoPagoMode mode,
         string token,
         CancellationToken ct)
     {
-        if (!MercadoPagoAccessTokens.NeedsAccountProof(mode, token))
+        if (!MercadoPagoAccessTokens.NeedsAccountProof(token))
         {
             return;
         }
 
         var account = await client.ReadAccountAsync(ct);
-        if (!account.IsTestUser)
+        if (!account.SuitsMode(mode))
         {
+            var reason = mode == MercadoPagoMode.Test
+                ? "looks like a production token and its account is not a test user"
+                : "belongs to a test user";
             throw new InvalidOperationException(
-                $"Mercado Pago: the '{MercadoPagoConfigKeys.TestAccessToken}' setting looks like a production token "
-                + "and its account is not a test user, so no payment is started with it.");
+                $"Mercado Pago: the '{AccessTokenSetting(mode)}' setting {reason}, so no payment is started with it.");
         }
     }
 
@@ -382,7 +388,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     /// <returns>A configured <see cref="IMercadoPagoApi"/>.</returns>
     private MercadoPagoApiClient BuildClient(string token)
     {
-        return new MercadoPagoApiClient(_http, token, _logger);
+        return new MercadoPagoApiClient(_http, token, _logger, _time);
     }
 
     /// <summary>

@@ -2,6 +2,7 @@ using System.Net;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 
@@ -37,8 +38,7 @@ internal sealed class GatewayHarness
         }
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        Gateway = new MercadoPagoPaymentGateway(
-            configuration, Logger, new HttpClient(Handler), new FixedTimeProvider());
+        Gateway = new MercadoPagoPaymentGateway(configuration, Logger, new HttpClient(Handler), Clock);
     }
 
     /// <summary>Gets the fake Mercado Pago the gateway talks to.</summary>
@@ -46,6 +46,12 @@ internal sealed class GatewayHarness
 
     /// <summary>Gets the logger the gateway writes to, which keeps every entry for assertions.</summary>
     public CapturingLogger<MercadoPagoPaymentGateway> Logger { get; } = new();
+
+    /// <summary>
+    /// Gets the clock the gateway reads, which starts at <see cref="MercadoPagoSamples.Instant"/> and moves only when a
+    /// test moves it.
+    /// </summary>
+    public FakeTimeProvider Clock { get; } = new(MercadoPagoSamples.Instant);
 
     /// <summary>Gets the gateway under test.</summary>
     public MercadoPagoPaymentGateway Gateway { get; }
@@ -73,7 +79,10 @@ internal sealed class GatewayHarness
     public GatewayHarness Payments(params string[] payments)
     {
         Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.SearchPath, HttpStatusCode.OK, MercadoPagoSamples.Search(payments));
+            HttpMethod.Get,
+            MercadoPagoSamples.SearchPath,
+            HttpStatusCode.OK,
+            MercadoPagoSamples.Search(payments));
         return this;
     }
 
@@ -108,7 +117,10 @@ internal sealed class GatewayHarness
     public GatewayHarness RefundCreated(string status = "approved")
     {
         Handler.Reply(
-            HttpMethod.Post, MercadoPagoSamples.RefundsPath, HttpStatusCode.Created, MercadoPagoSamples.Refund(status));
+            HttpMethod.Post,
+            MercadoPagoSamples.RefundsPath,
+            HttpStatusCode.Created,
+            MercadoPagoSamples.Refund(status));
         return this;
     }
 
@@ -118,7 +130,10 @@ internal sealed class GatewayHarness
     public GatewayHarness RefundsListed(params string[] refunds)
     {
         Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.RefundsPath, HttpStatusCode.OK, MercadoPagoSamples.RefundList(refunds));
+            HttpMethod.Get,
+            MercadoPagoSamples.RefundsPath,
+            HttpStatusCode.OK,
+            MercadoPagoSamples.RefundList(refunds));
         return this;
     }
 
@@ -128,7 +143,10 @@ internal sealed class GatewayHarness
     public GatewayHarness Account(params string[] tags)
     {
         Handler.Reply(
-            HttpMethod.Get, MercadoPagoSamples.AccountPath, HttpStatusCode.OK, MercadoPagoSamples.Account(tags));
+            HttpMethod.Get,
+            MercadoPagoSamples.AccountPath,
+            HttpStatusCode.OK,
+            MercadoPagoSamples.Account(tags));
         return this;
     }
 

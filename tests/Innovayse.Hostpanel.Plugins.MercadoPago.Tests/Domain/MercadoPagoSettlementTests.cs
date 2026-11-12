@@ -28,7 +28,14 @@ public sealed class MercadoPagoSettlementTests
         string? id = "1234567890")
     {
         return new MercadoPagoPayment(
-            id, status, MercadoPagoStatusWords.ReadPayment(status), reference, currency, amount, refunded, liveMode);
+            id,
+            status,
+            MercadoPagoStatusWords.ReadPayment(status),
+            reference,
+            currency,
+            amount,
+            refunded,
+            liveMode);
     }
 
     /// <summary>
@@ -46,7 +53,6 @@ public sealed class MercadoPagoSettlementTests
         Assert.Equal("032", settlement.Currency.Numeric);
         Assert.Equal(1050L, settlement.AmountMinor);
         Assert.Equal(0L, settlement.RefundedMinor);
-        Assert.False(settlement.IsRefunded);
     }
 
     /// <summary>In live mode the payment must be a production payment.</summary>
@@ -66,15 +72,16 @@ public sealed class MercadoPagoSettlementTests
         Assert.Null(MercadoPagoSettlement.TryCreate(Payment(liveMode: null), Reference, MercadoPagoMode.Live));
     }
 
-    /// <summary>A payment fully refunded is still proof of a payment, flagged as refunded.</summary>
+    /// <summary>A payment fully refunded is still proof of a payment, with its refunded total.</summary>
     [Fact]
-    public void TryCreate_ForARefundedPayment_FlagsItAsRefunded()
+    public void TryCreate_ForARefundedPayment_BuildsTheProofWithTheRefundedTotal()
     {
         var settlement = MercadoPagoSettlement.TryCreate(
-            Payment(status: "refunded", refunded: 10.50m), Reference, MercadoPagoMode.Test);
+            Payment(status: "refunded", refunded: 10.50m),
+            Reference,
+            MercadoPagoMode.Test);
 
         Assert.NotNull(settlement);
-        Assert.True(settlement.IsRefunded);
         Assert.Equal(1050L, settlement.RefundedMinor);
     }
 

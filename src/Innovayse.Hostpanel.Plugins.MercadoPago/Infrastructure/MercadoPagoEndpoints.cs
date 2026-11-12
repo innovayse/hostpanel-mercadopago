@@ -3,8 +3,11 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
 /// <summary>The Mercado Pago endpoints this plugin calls, from the Checkout Pro and Payments documentation.</summary>
 internal static class MercadoPagoEndpoints
 {
-    /// <summary>The host of the API, for test credentials and production credentials alike.</summary>
-    public const string BaseAddress = "https://api.mercadopago.com";
+    /// <summary>The host name of the API, for test credentials and production credentials alike.</summary>
+    public const string Host = "api.mercadopago.com";
+
+    /// <summary>The address every call is made to: the API host over https.</summary>
+    public const string BaseAddress = "https://" + Host;
 
     /// <summary>The collection of checkout preferences: create one with a POST.</summary>
     public const string Preferences = "/checkout/preferences";

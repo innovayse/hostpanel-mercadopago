@@ -73,7 +73,8 @@ public sealed class ReleaseMetadataTests
         {
             Assert.Matches(StrictVersion, maximum);
             Assert.True(
-                Version.Parse(maximum) >= Version.Parse(minimum!), "maxHostVersion must not be below minHostVersion.");
+                Version.Parse(maximum) >= Version.Parse(minimum!),
+                "maxHostVersion must not be below minHostVersion.");
         }
     }
 

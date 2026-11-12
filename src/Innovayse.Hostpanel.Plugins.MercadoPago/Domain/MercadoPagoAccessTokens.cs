@@ -7,7 +7,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 /// call. Mercado Pago has one API address for both modes, so the token is the only thing that separates a test purchase
 /// from real money. The prefix cannot do it alone: the test credentials of a Checkout Pro application are the
 /// credentials of a test seller account and start with the same <c>APP_USR-</c> as a production token, so such a token
-/// in test mode has to be proven a test user's by the account it belongs to.
+/// has to be shown to belong to the right kind of account, in either mode, by the account itself.
 /// </summary>
 internal static class MercadoPagoAccessTokens
 {
@@ -64,15 +64,16 @@ internal static class MercadoPagoAccessTokens
     }
 
     /// <summary>
-    /// Tells whether a token in a mode must be shown to belong to a test user before a payment is started with it. A
-    /// token that looks like a production one and is saved in the test slot could be a production token pasted into the
-    /// wrong setting, and a payment made with it would take real money while the plugin believes it is testing.
+    /// Tells whether a token must have its account read before a payment is started with it. A token that looks like a
+    /// production one is either a production token or the access token of a test seller account, and the prefix cannot
+    /// tell which. In the test mode a production token pasted into the wrong setting would take real money while the
+    /// plugin believes it is testing; in the live mode a test seller token would start payments that move no money.
+    /// Either way the account has to say which it is (see <see cref="MercadoPagoAccount.SuitsMode"/>).
     /// </summary>
-    /// <param name="mode">The configured mode.</param>
     /// <param name="token">The access token; never written to a log or a message.</param>
-    /// <returns><see langword="true"/> for a production-looking token in the test mode.</returns>
-    public static bool NeedsAccountProof(MercadoPagoMode mode, string token)
+    /// <returns><see langword="true"/> for a production-looking token.</returns>
+    public static bool NeedsAccountProof(string token)
     {
-        return mode == MercadoPagoMode.Test && token.StartsWith(ProductionPrefix, StringComparison.Ordinal);
+        return token.StartsWith(ProductionPrefix, StringComparison.Ordinal);
     }
 }

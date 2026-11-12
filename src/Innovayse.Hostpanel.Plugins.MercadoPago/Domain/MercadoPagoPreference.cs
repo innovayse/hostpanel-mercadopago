@@ -13,14 +13,24 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 /// </param>
 internal sealed record MercadoPagoPreference(string? Id, string? CheckoutUrl, bool? Expires, DateTimeOffset? ExpiresAt)
 {
-    /// <summary>Tells whether the checkout page can no longer be paid, because its expiry has passed.</summary>
+    /// <summary>
+    /// How long after its expiry a checkout page still counts as payable. A payer who opened the page just before it
+    /// expired may still finish the payment, and the clock of this plugin and Mercado Pago's clock may differ by a
+    /// little, so an order is declined only once the grace period has passed as well.
+    /// </summary>
+    public static readonly TimeSpan ExpiryGrace = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Tells whether the checkout page can no longer be paid: its expiry and the <see cref="ExpiryGrace"/> after it
+    /// have passed.
+    /// </summary>
     /// <param name="now">The current moment.</param>
     /// <returns>
-    /// <see langword="true"/> only when Mercado Pago says the preference expires and names a moment not after
-    /// <paramref name="now"/>; a missing field never counts as expired.
+    /// <see langword="true"/> only when Mercado Pago says the preference expires and names a moment at least
+    /// <see cref="ExpiryGrace"/> before <paramref name="now"/>; a missing field never counts as expired.
     /// </returns>
     public bool HasExpired(DateTimeOffset now)
     {
-        return Expires == true && ExpiresAt is { } expiresAt && expiresAt <= now;
+        return Expires == true && ExpiresAt is { } expiresAt && now - ExpiryGrace >= expiresAt;
     }
 }

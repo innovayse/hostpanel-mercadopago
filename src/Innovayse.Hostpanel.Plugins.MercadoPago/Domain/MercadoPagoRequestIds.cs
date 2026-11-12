@@ -67,7 +67,8 @@ internal static class MercadoPagoRequestIds
             || !refundId.All(c => c is >= FirstVisibleAscii and <= LastVisibleAscii))
         {
             throw new ArgumentException(
-                $"The refund id must be 1 to {MaxRefundIdLength} visible ASCII characters.", nameof(refundId));
+                $"The refund id must be 1 to {MaxRefundIdLength} visible ASCII characters.",
+                nameof(refundId));
         }
     }
 

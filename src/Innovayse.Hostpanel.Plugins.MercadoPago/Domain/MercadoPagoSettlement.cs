@@ -9,22 +9,20 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 /// refund both rest on it, so the two can never disagree about what counts as paid.
 /// </summary>
 /// <param name="PaymentId">The Mercado Pago payment id that took the money.</param>
-/// <param name="RawStatus">The payment status word as Mercado Pago wrote it.</param>
+/// <param name="RawStatus">
+/// The payment status word as Mercado Pago wrote it when it is a short identifier, otherwise <see langword="null"/>.
+/// </param>
 /// <param name="Currency">The currency of the payment.</param>
 /// <param name="AmountMinor">The amount Mercado Pago took, in minor units; above zero.</param>
 /// <param name="RefundedMinor">
 /// The total refunded so far, or <see langword="null"/> when Mercado Pago's figure cannot be read exactly.
-/// </param>
-/// <param name="IsRefunded">
-/// <see langword="true"/> when the whole payment was refunded, so it no longer holds the money.
 /// </param>
 internal sealed record MercadoPagoSettlement(
     string PaymentId,
     string? RawStatus,
     MercadoPagoCurrency Currency,
     long AmountMinor,
-    long? RefundedMinor,
-    bool IsRefunded)
+    long? RefundedMinor)
 {
     /// <summary>Tells whether a payment took money, which is the first condition of a settlement.</summary>
     /// <param name="payment">The payment.</param>
@@ -62,7 +60,6 @@ internal sealed record MercadoPagoSettlement(
             payment.Status,
             currency,
             amountMinor,
-            MercadoPagoAmounts.ToMinor(payment.RefundedAmount, currency),
-            payment.State == MercadoPagoPaymentStatus.Refunded);
+            MercadoPagoAmounts.ToMinor(payment.RefundedAmount, currency));
     }
 }

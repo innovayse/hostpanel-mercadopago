@@ -106,7 +106,8 @@ public sealed class MercadoPagoCreatePaymentTests
         var harness = new GatewayHarness().PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(
-            Instruction with { Description = new string('x', 600) }, CancellationToken.None);
+            Instruction with { Description = new string('x', 600) },
+            CancellationToken.None);
 
         using var body = JsonDocument.Parse(harness.Handler.Requests.Single().Body);
         Assert.Equal(250, body.RootElement.GetProperty("items")[0].GetProperty("title").GetString()?.Length);
@@ -128,19 +129,21 @@ public sealed class MercadoPagoCreatePaymentTests
     }
 
     /// <summary>
-    /// In live mode the production token authorises the call, and the account is not read: a live token needs no proof
-    /// of a test user.
+    /// In live mode the production token authorises every call, and the account is read first: a live token must
+    /// belong to an account that is not a test user.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreatePaymentAsync_InLiveMode_UsesTheProductionToken()
+    public async Task CreatePaymentAsync_InLiveMode_UsesTheProductionToken_OfARealAccount()
     {
-        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, "live").PreferenceCreated();
+        var harness = GatewayHarness.With(MercadoPagoConfigKeys.Mode, "live").Account("seller").PreferenceCreated();
 
         await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
 
-        var sent = Assert.Single(harness.Handler.Requests);
-        Assert.Equal(GatewayHarness.LiveAuthorization, sent.Headers["Authorization"]);
+        Assert.Equal(
+            new[] { MercadoPagoSamples.AccountPath, MercadoPagoSamples.PreferencesPath },
+            harness.Handler.Requests.Select(r => r.Path).ToArray());
+        harness.AssertEveryCallUsed(GatewayHarness.LiveAuthorization);
     }
 
     /// <summary>A checkout address that is not Mercado Pago's own is never handed to the host.</summary>
@@ -228,10 +231,10 @@ public sealed class MercadoPagoCreatePaymentTests
     public async Task CreatePaymentAsync_RefusesAnAmountThatIsNotPositive(long amountMinor)
     {
         var harness = new GatewayHarness();
+        var instruction = Instruction with { AmountMinor = amountMinor };
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => harness.Gateway.CreatePaymentAsync(
-                Instruction with { AmountMinor = amountMinor }, CancellationToken.None));
+            () => harness.Gateway.CreatePaymentAsync(instruction, CancellationToken.None));
 
         Assert.Empty(harness.Handler.Requests);
     }
@@ -262,7 +265,9 @@ public sealed class MercadoPagoCreatePaymentTests
         Assert.DoesNotContain("secret detail", ex.ToString(), StringComparison.Ordinal);
         var warning = harness.Logger.SingleMessage(LogLevel.Warning);
         Assert.Contains(
-            "create preference answered HTTP 401 unauthorized (request id req-3)", warning, StringComparison.Ordinal);
+            "create preference answered HTTP 401 unauthorized (request id req-3)",
+            warning,
+            StringComparison.Ordinal);
         Assert.DoesNotContain(GatewayHarness.TestToken, warning, StringComparison.Ordinal);
         Assert.DoesNotContain("secret detail", warning, StringComparison.Ordinal);
     }

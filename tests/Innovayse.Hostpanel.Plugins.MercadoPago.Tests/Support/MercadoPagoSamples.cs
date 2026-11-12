@@ -23,11 +23,14 @@ internal static class MercadoPagoSamples
     /// <summary>The header that carries the idempotency key of a refund.</summary>
     public const string IdempotencyHeader = "X-Idempotency-Key";
 
-    /// <summary>A moment after the fixed clock, when a checkout page is still payable.</summary>
+    /// <summary>A moment after the test clock, when a checkout page is still payable.</summary>
     public const string FutureExpiry = "2026-11-19T10:00:00.000+00:00";
 
-    /// <summary>A moment before the fixed clock, when a checkout page is no longer payable.</summary>
+    /// <summary>A moment before the test clock, further back than the grace period: the page is gone.</summary>
     public const string PastExpiry = "2026-11-05T10:00:00.000+00:00";
+
+    /// <summary>A moment before the test clock but inside the grace period, when a page may still be paid.</summary>
+    public const string JustExpired = "2026-11-12T09:30:00.000+00:00";
 
     /// <summary>The path of the account read.</summary>
     public const string AccountPath = "/users/me";
@@ -40,6 +43,9 @@ internal static class MercadoPagoSamples
 
     /// <summary>The path of the refunds of the sample payment.</summary>
     public const string RefundsPath = "/v1/payments/1234567890/refunds";
+
+    /// <summary>The moment every test starts at: 2026-11-12 at ten o'clock UTC.</summary>
+    public static readonly DateTimeOffset Instant = new(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
 
     /// <summary>Builds the answer to a created preference.</summary>
     /// <param name="initPoint">The checkout address.</param>
@@ -81,7 +87,7 @@ internal static class MercadoPagoSamples
     {
         var elements = string.Join(",", preferences);
         return $$"""
-            {"paging":{"total":{{preferences.Length}},"limit":50,"offset":0},"elements":[{{elements}}]}
+            {"total":{{preferences.Length}},"next_offset":{{preferences.Length}},"elements":[{{elements}}]}
             """;
     }
 
