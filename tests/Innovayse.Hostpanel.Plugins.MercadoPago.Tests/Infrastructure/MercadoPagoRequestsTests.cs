@@ -25,7 +25,8 @@ public sealed class MercadoPagoRequestsTests
         var instruction = new PaymentInstruction("INV-1", minor, "https://panel.example/i/1", "Hosting", null);
 
         using var body = JsonDocument.Parse(
-            MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant));
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
 
         var price = body.RootElement.GetProperty("items")[0].GetProperty("unit_price");
         Assert.Equal(decimal.Parse(expected, CultureInfo.InvariantCulture), price.GetDecimal());
@@ -42,13 +43,95 @@ public sealed class MercadoPagoRequestsTests
         var instruction = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null);
 
         using var body = JsonDocument.Parse(
-            MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant));
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
 
         var root = body.RootElement;
         Assert.True(root.GetProperty("expires").GetBoolean());
         Assert.Equal("2026-11-12T10:00:00.000+00:00", root.GetProperty("expiration_date_from").GetString());
         Assert.Equal("2026-11-19T10:00:00.000+00:00", root.GetProperty("expiration_date_to").GetString());
-        Assert.Equal(TimeSpan.FromDays(7), MercadoPagoRequests.PreferenceLifetime);
+    }
+
+    /// <summary>The expiry follows the lifetime the merchant chose, counted from the moment the preference is made.</summary>
+    [Fact]
+    public void CreatePreference_WritesTheExpiryOfTheChosenLifetime()
+    {
+        var instruction = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null);
+        var checkout = MercadoPagoSamples.DefaultCheckout with { Lifetime = TimeSpan.FromHours(36) };
+
+        using var body = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant, checkout));
+
+        Assert.Equal("2026-11-13T22:00:00.000+00:00", body.RootElement.GetProperty("expiration_date_to").GetString());
+    }
+
+    /// <summary>
+    /// The merchant's choices are written under the names of the Preferences API, after the members that are always
+    /// there, and the lists of excluded ids are lists of objects with an <c>id</c>.
+    /// </summary>
+    [Fact]
+    public void CreatePreference_WithChoices_WritesThemAfterTheDocumentedMembers()
+    {
+        var instruction = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null);
+        var checkout = MercadoPagoSamples.DefaultCheckout with
+        {
+            ExcludedPaymentTypes = ["ticket"],
+            ExcludedPaymentMethods = ["visa", "master"],
+            MaxInstallments = 12,
+            DefaultInstallments = 3,
+            StatementDescriptor = "EXAMPLE",
+            BinaryMode = true,
+        };
+
+        using var body = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant, checkout));
+
+        var root = body.RootElement;
+        Assert.Equal(
+            new[]
+            {
+                "items",
+                "external_reference",
+                "back_urls",
+                "auto_return",
+                "expires",
+                "expiration_date_from",
+                "expiration_date_to",
+                "payment_methods",
+                "statement_descriptor",
+                "binary_mode",
+            },
+            root.EnumerateObject().Select(p => p.Name).ToArray());
+        var methods = root.GetProperty("payment_methods");
+        Assert.Equal(
+            new[] { "excluded_payment_methods", "excluded_payment_types", "installments", "default_installments" },
+            methods.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(
+            new[] { "visa", "master" },
+            methods.GetProperty("excluded_payment_methods").EnumerateArray().Select(e => e.GetProperty("id").GetString()));
+        Assert.Equal("ticket", methods.GetProperty("excluded_payment_types")[0].GetProperty("id").GetString());
+        Assert.Equal("EXAMPLE", root.GetProperty("statement_descriptor").GetString());
+        Assert.True(root.GetProperty("binary_mode").GetBoolean());
+    }
+
+    /// <summary>Ending a preference writes that it expires, and when, and nothing else.</summary>
+    [Fact]
+    public void EndPreference_WritesTheExpiryAndNothingElse()
+    {
+        using var body = JsonDocument.Parse(MercadoPagoRequests.EndPreference(MercadoPagoSamples.Instant));
+
+        var root = body.RootElement;
+        Assert.Equal(new[] { "expires", "expiration_date_to" }, root.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.True(root.GetProperty("expires").GetBoolean());
+        Assert.Equal("2026-11-12T10:00:00.000+00:00", root.GetProperty("expiration_date_to").GetString());
+    }
+
+    /// <summary>The path of a preference escapes the id, so it can never change the path.</summary>
+    [Fact]
+    public void PreferenceOf_EscapesTheId()
+    {
+        Assert.Equal("/checkout/preferences/100-abc", MercadoPagoEndpoints.PreferenceOf("100-abc"));
+        Assert.Equal("/checkout/preferences/a%2Fb%3Fc", MercadoPagoEndpoints.PreferenceOf("a/b?c"));
     }
 
     /// <summary>
@@ -61,7 +144,8 @@ public sealed class MercadoPagoRequestsTests
         var instruction = new PaymentInstruction("INV-1", 1050, "https://panel.example/i/1", "Hosting", null);
 
         using var body = JsonDocument.Parse(
-            MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant));
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
 
         var root = body.RootElement;
         Assert.Equal(

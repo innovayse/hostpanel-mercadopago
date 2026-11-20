@@ -6,6 +6,9 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Domain;
 /// <summary>When a checkout page can no longer be paid.</summary>
 public sealed class MercadoPagoPreferenceTests
 {
+    /// <summary>The grace period of the tests, the default one hour.</summary>
+    private static readonly TimeSpan Grace = TimeSpan.FromHours(1);
+
     /// <summary>Builds a preference with an expiry.</summary>
     /// <param name="expires">Whether Mercado Pago says it expires.</param>
     /// <param name="expiresAt">The moment it stops being payable.</param>
@@ -25,7 +28,7 @@ public sealed class MercadoPagoPreferenceTests
     {
         var preference = Preference(true, MercadoPagoSamples.Instant.AddMinutes(-minutesAfterExpiry));
 
-        Assert.True(preference.HasExpired(MercadoPagoSamples.Instant));
+        Assert.True(preference.HasExpired(MercadoPagoSamples.Instant, Grace));
     }
 
     /// <summary>
@@ -42,16 +45,31 @@ public sealed class MercadoPagoPreferenceTests
     {
         var preference = Preference(true, MercadoPagoSamples.Instant.AddMinutes(-minutesAfterExpiry));
 
-        Assert.False(preference.HasExpired(MercadoPagoSamples.Instant));
+        Assert.False(preference.HasExpired(MercadoPagoSamples.Instant, Grace));
     }
 
-    /// <summary>The grace period is one hour, so a page that expired half an hour ago is not yet gone.</summary>
+    /// <summary>
+    /// The grace period is the one the caller passes: a page that expired half an hour ago is gone for a grace of ten
+    /// minutes and with no grace at all, and is not yet gone for a grace of an hour.
+    /// </summary>
     [Fact]
-    public void ExpiryGrace_IsOneHour()
+    public void HasExpired_UsesTheGraceThatIsPassed()
     {
-        Assert.Equal(TimeSpan.FromHours(1), MercadoPagoPreference.ExpiryGrace);
         var preference = Preference(true, MercadoPagoSamples.Instant.AddMinutes(-30));
-        Assert.False(preference.HasExpired(MercadoPagoSamples.Instant));
+
+        Assert.True(preference.HasExpired(MercadoPagoSamples.Instant, TimeSpan.FromMinutes(10)));
+        Assert.True(preference.HasExpired(MercadoPagoSamples.Instant, TimeSpan.Zero));
+        Assert.False(preference.HasExpired(MercadoPagoSamples.Instant, Grace));
+    }
+
+    /// <summary>With no grace a page expires at the very moment it names, and not before.</summary>
+    [Fact]
+    public void HasExpired_WithNoGrace_IsTrueFromTheExpiryOn()
+    {
+        Assert.True(Preference(true, MercadoPagoSamples.Instant).HasExpired(MercadoPagoSamples.Instant, TimeSpan.Zero));
+        Assert.False(
+            Preference(true, MercadoPagoSamples.Instant.AddSeconds(1))
+                .HasExpired(MercadoPagoSamples.Instant, TimeSpan.Zero));
     }
 
     /// <summary>
@@ -69,6 +87,6 @@ public sealed class MercadoPagoPreferenceTests
     {
         var moment = hasMoment ? MercadoPagoSamples.Instant.AddDays(-1) : (DateTimeOffset?)null;
 
-        Assert.False(Preference(expires, moment).HasExpired(MercadoPagoSamples.Instant));
+        Assert.False(Preference(expires, moment).HasExpired(MercadoPagoSamples.Instant, Grace));
     }
 }

@@ -21,13 +21,25 @@ internal interface IMercadoPagoApi
     /// <param name="instruction">The payment to start; its order number becomes the external reference.</param>
     /// <param name="currency">The currency to charge in.</param>
     /// <param name="createdAt">The moment the preference is created, from which its lifetime runs.</param>
+    /// <param name="checkout">The merchant's checkout settings: its lifetime and the choices for the page.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The created preference.</returns>
     Task<MercadoPagoPreference> CreatePreferenceAsync(
         PaymentInstruction instruction,
         MercadoPagoCurrency currency,
         DateTimeOffset createdAt,
+        MercadoPagoCheckoutSettings checkout,
         CancellationToken ct);
+
+    /// <summary>
+    /// Ends a checkout preference early by moving its expiry to the given moment, so the payer can no longer pay on its
+    /// page.
+    /// </summary>
+    /// <param name="preferenceId">The id of the preference.</param>
+    /// <param name="endsAt">The moment the preference stops being payable.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>A task that completes when Mercado Pago has accepted the new expiry.</returns>
+    Task EndPreferenceAsync(string preferenceId, DateTimeOffset endsAt, CancellationToken ct);
 
     /// <summary>Lists the checkout preferences made for an order, from the one page the search returns.</summary>
     /// <param name="externalReference">The reference the plugin gave the order when it created the preference.</param>

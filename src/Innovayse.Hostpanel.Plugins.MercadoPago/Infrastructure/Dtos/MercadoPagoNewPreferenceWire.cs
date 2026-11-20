@@ -10,6 +10,9 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Dtos;
 /// <param name="Expires">Whether the preference stops being payable at a date.</param>
 /// <param name="ExpirationDateFrom">The moment the preference becomes payable, an ISO 8601 date with offset.</param>
 /// <param name="ExpirationDateTo">The moment the preference stops being payable, an ISO 8601 date with offset.</param>
+/// <param name="PaymentMethods">The payment methods and installments the checkout page offers, or null to leave the account defaults.</param>
+/// <param name="StatementDescriptor">The text on the payer's card statement, or null to leave the account default.</param>
+/// <param name="BinaryMode">Whether a payment is only approved or rejected, never pending, or null to leave the account default.</param>
 internal sealed record MercadoPagoNewPreferenceWire(
     [property: JsonPropertyName("items")] IReadOnlyList<MercadoPagoItemWire> Items,
     [property: JsonPropertyName("external_reference")] string ExternalReference,
@@ -17,4 +20,10 @@ internal sealed record MercadoPagoNewPreferenceWire(
     [property: JsonPropertyName("auto_return")] string AutoReturn,
     [property: JsonPropertyName("expires")] bool Expires,
     [property: JsonPropertyName("expiration_date_from")] string ExpirationDateFrom,
-    [property: JsonPropertyName("expiration_date_to")] string ExpirationDateTo);
+    [property: JsonPropertyName("expiration_date_to")] string ExpirationDateTo,
+    [property: JsonPropertyName("payment_methods"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    MercadoPagoPaymentMethodsWire? PaymentMethods,
+    [property: JsonPropertyName("statement_descriptor"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? StatementDescriptor,
+    [property: JsonPropertyName("binary_mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? BinaryMode);

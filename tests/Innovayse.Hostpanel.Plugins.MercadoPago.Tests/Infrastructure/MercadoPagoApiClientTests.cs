@@ -206,8 +206,8 @@ public sealed class MercadoPagoApiClientTests
             .FindPreferencesAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
 
         Assert.Equal(2, preferences.Count);
-        Assert.True(preferences[0].HasExpired(MercadoPagoSamples.Instant));
-        Assert.False(preferences[1].HasExpired(MercadoPagoSamples.Instant));
+        Assert.True(preferences[0].HasExpired(MercadoPagoSamples.Instant, TimeSpan.FromHours(1)));
+        Assert.False(preferences[1].HasExpired(MercadoPagoSamples.Instant, TimeSpan.FromHours(1)));
         Assert.Equal("100-abc", preferences[0].Id);
     }
 
@@ -971,14 +971,64 @@ public sealed class MercadoPagoApiClientTests
         var instruction = new PaymentInstruction("INV-1", 1050, "https://panel.example/i/1", "Hosting", null);
 
         var preference = await CreateClient(handler)
-            .CreatePreferenceAsync(instruction, Pesos, MercadoPagoSamples.Instant, CancellationToken.None);
+            .CreatePreferenceAsync(
+                instruction,
+                Pesos,
+                MercadoPagoSamples.Instant,
+                MercadoPagoSamples.DefaultCheckout,
+                CancellationToken.None);
 
         var sent = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Post, sent.Method);
         Assert.Equal("application/json; charset=utf-8", sent.Headers["Content-Type"]);
-        Assert.Equal(MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant), sent.Body);
+        Assert.Equal(
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout),
+            sent.Body);
         Assert.Equal("100-abc", preference.Id);
         Assert.Equal(MercadoPagoSamples.CheckoutUrl, preference.CheckoutUrl);
+    }
+
+    /// <summary>
+    /// Ending a preference sends a PUT to the path of that preference with the expiry in the body, and reads the updated
+    /// preference from the answer.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task EndPreferenceAsync_SendsThePutWithTheNewExpiry()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Put,
+            MercadoPagoSamples.PreferenceOfPath,
+            HttpStatusCode.OK,
+            MercadoPagoSamples.Preference());
+
+        await CreateClient(handler)
+            .EndPreferenceAsync("100-abc", MercadoPagoSamples.Instant, CancellationToken.None);
+
+        var sent = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Put, sent.Method);
+        Assert.Equal(MercadoPagoSamples.PreferenceOfPath, sent.Path);
+        Assert.Equal(MercadoPagoRequests.EndPreference(MercadoPagoSamples.Instant), sent.Body);
+    }
+
+    /// <summary>A refused end of a preference is raised as the failure kind of its status, never swallowed.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task EndPreferenceAsync_RaisesARefusal()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Put,
+            MercadoPagoSamples.PreferenceOfPath,
+            HttpStatusCode.BadRequest,
+            MercadoPagoSamples.Error());
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(handler).EndPreferenceAsync("100-abc", MercadoPagoSamples.Instant, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Rejected, ex.Kind);
     }
 
     /// <summary>A success answer whose JSON is null is an unexpected answer, not an empty resource.</summary>

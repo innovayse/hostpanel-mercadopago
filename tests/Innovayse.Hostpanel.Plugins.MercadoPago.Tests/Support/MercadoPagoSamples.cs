@@ -1,3 +1,6 @@
+using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
+using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Configuration;
+
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Support;
 
 /// <summary>
@@ -38,6 +41,9 @@ internal static class MercadoPagoSamples
     /// <summary>The path of the preference search.</summary>
     public const string PreferenceSearchPath = "/checkout/preferences/search";
 
+    /// <summary>The path of the sample preference, which ending it with a PUT goes to.</summary>
+    public const string PreferenceOfPath = "/checkout/preferences/100-abc";
+
     /// <summary>The path of the payment search.</summary>
     public const string SearchPath = "/v1/payments/search";
 
@@ -46,6 +52,12 @@ internal static class MercadoPagoSamples
 
     /// <summary>The moment every test starts at: 2026-11-12 at ten o'clock UTC.</summary>
     public static readonly DateTimeOffset Instant = new(2026, 11, 12, 10, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Gets the checkout settings of a merchant who chose nothing, as the settings reader answers for empty settings.
+    /// </summary>
+    public static MercadoPagoCheckoutSettings DefaultCheckout { get; } =
+        new MercadoPagoSettingsReader(_ => null).Checkout();
 
     /// <summary>Builds the answer to a created preference.</summary>
     /// <param name="initPoint">The checkout address.</param>

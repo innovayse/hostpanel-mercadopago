@@ -106,9 +106,10 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
         PaymentInstruction instruction,
         MercadoPagoCurrency currency,
         DateTimeOffset createdAt,
+        MercadoPagoCheckoutSettings checkout,
         CancellationToken ct)
     {
-        var body = MercadoPagoRequests.CreatePreference(instruction, currency, createdAt);
+        var body = MercadoPagoRequests.CreatePreference(instruction, currency, createdAt, checkout);
         var text = await SendAsync(
             HttpMethod.Post,
             MercadoPagoEndpoints.Preferences,
@@ -118,6 +119,25 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
             ct);
         return MercadoPagoMapper.ToDomain(
             Read<MercadoPagoPreferenceWire>(text, MercadoPagoOperations.CreatePreference));
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="MercadoPagoApiException">
+    /// Mercado Pago refused the call, could not be reached, or answered nothing usable.
+    /// </exception>
+    public async Task EndPreferenceAsync(string preferenceId, DateTimeOffset endsAt, CancellationToken ct)
+    {
+        var body = MercadoPagoRequests.EndPreference(endsAt);
+        var text = await SendAsync(
+            HttpMethod.Put,
+            MercadoPagoEndpoints.PreferenceOf(preferenceId),
+            MercadoPagoOperations.EndPreference,
+            body,
+            null,
+            ct);
+
+        // The answer is the updated preference; reading it proves the answer is the JSON the call promises.
+        _ = Read<MercadoPagoPreferenceWire>(text, MercadoPagoOperations.EndPreference);
     }
 
     /// <inheritdoc/>

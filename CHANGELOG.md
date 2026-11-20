@@ -6,6 +6,22 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-11-20
+
+### Added
+
+- The gateway implements `IPaymentCancelPlugin`. An unpaid order is cancelled by moving the expiry of its open checkout pages to now (`PUT /checkout/preferences/{id}`); the pages are found through the preference search by the order reference. An order with a payment that took money or may still take it, or with no page on record, is not cancellable, and an order whose pages have all expired is already cancelled.
+- Settings `checkout_lifetime_hours` (1 to 720, default 168) and `expiry_grace_minutes` (0 to 1440, default 60), which replace the fixed seven days of the checkout page and the fixed hour of grace before an unpaid order is declined. The defaults keep the old behaviour.
+- Settings `excluded_payment_types` and `excluded_payment_methods` (comma separated ids, sent as `payment_methods.excluded_payment_types` and `excluded_payment_methods`), `max_installments` and `default_installments` (sent as `payment_methods.installments` and `default_installments`), `statement_descriptor` (at most 16 characters) and `binary_mode` (with a warning that it conflicts with Pix and boleto). All are optional and are written to the preference only when set. A value that is not allowed is refused before any call with an error that names the setting.
+- English, Russian and Armenian texts for the new settings.
+- README: the cancel flow, the new settings, why the mode and the two tokens stay, which inputs of the payment instruction are not read and why, new assumptions to verify with a test account, and the list of what is not implemented and why.
+
+### Changed
+
+- The setting rules moved out of the gateway into `MercadoPagoSettingsReader` (reading and checking), `MercadoPagoModes` and the checkout setting checks in the Domain, so the gateway is the entry point and no longer holds the credential, mode and currency logic. The messages of a refused setting are unchanged.
+- `MercadoPagoPreference.HasExpired` takes the grace period as an argument instead of reading a constant.
+- Tests for the cancel flow, the new settings, the request body, the end of a preference and the grace period.
+
 ## [1.0.1]
 
 Built against `Hostpanel.Sdk` 3.7.0; the pin moves from 3.5.0 to `[3.7.0]`. Nothing changes for the user.

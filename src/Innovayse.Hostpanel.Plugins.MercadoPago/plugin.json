@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "mercadopago",
   "name": "Mercado Pago",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "Innovayse",
   "description": "Payments through Mercado Pago Checkout Pro with cards, cash and local methods across Latin America, with refunds.",
   "type": "Payment",
@@ -62,6 +62,73 @@
         { "value": "PEN", "label": "PEN" },
         { "value": "UYU", "label": "UYU" }
       ]
+    },
+    {
+      "key": "checkout_lifetime_hours",
+      "label": "setting.checkoutLifetime",
+      "type": "number",
+      "required": false,
+      "default": "168",
+      "min": 1,
+      "max": 720,
+      "description": "setting.checkoutLifetime.help"
+    },
+    {
+      "key": "expiry_grace_minutes",
+      "label": "setting.expiryGrace",
+      "type": "number",
+      "required": false,
+      "default": "60",
+      "min": 0,
+      "max": 1440,
+      "description": "setting.expiryGrace.help"
+    },
+    {
+      "key": "excluded_payment_types",
+      "label": "setting.excludedTypes",
+      "type": "text",
+      "required": false,
+      "description": "setting.excludedTypes.help"
+    },
+    {
+      "key": "excluded_payment_methods",
+      "label": "setting.excludedMethods",
+      "type": "text",
+      "required": false,
+      "description": "setting.excludedMethods.help"
+    },
+    {
+      "key": "max_installments",
+      "label": "setting.maxInstallments",
+      "type": "number",
+      "required": false,
+      "min": 1,
+      "max": 36,
+      "description": "setting.maxInstallments.help"
+    },
+    {
+      "key": "default_installments",
+      "label": "setting.defaultInstallments",
+      "type": "number",
+      "required": false,
+      "min": 1,
+      "max": 36,
+      "description": "setting.defaultInstallments.help"
+    },
+    {
+      "key": "statement_descriptor",
+      "label": "setting.statementDescriptor",
+      "type": "text",
+      "required": false,
+      "description": "setting.statementDescriptor.help"
+    },
+    {
+      "key": "binary_mode",
+      "label": "setting.binaryMode",
+      "type": "boolean",
+      "required": false,
+      "default": "false",
+      "description": "setting.binaryMode.help"
     }
   ],
   "locales": {
@@ -73,7 +140,23 @@
       "setting.liveAccessToken": "Live access token",
       "setting.liveAccessToken.help": "The production access token of your application, from Your integrations, Production credentials, starting with APP_USR-. Used while the mode is Live.",
       "setting.currency": "Currency",
-      "setting.currency.help": "The one currency this plugin charges in. It must be the currency of your Mercado Pago account's country. Invoices in any other currency are not offered Mercado Pago."
+      "setting.currency.help": "The one currency this plugin charges in. It must be the currency of your Mercado Pago account's country. Invoices in any other currency are not offered Mercado Pago.",
+      "setting.checkoutLifetime": "Checkout lifetime (hours)",
+      "setting.checkoutLifetime.help": "How many hours a checkout page stays payable after it is made, from 1 to 720. Empty means 168, seven days. After it the payer can no longer pay, which is what lets an unpaid order end. Pix and boleto pay late, so keep it long enough for them.",
+      "setting.expiryGrace": "Grace after expiry (minutes)",
+      "setting.expiryGrace.help": "How many minutes after a checkout page expires the plugin still waits before it declines an unpaid order, from 0 to 1440. Empty means 60. A payer who opened the page just before it expired may still finish the payment.",
+      "setting.excludedTypes": "Excluded payment types",
+      "setting.excludedTypes.help": "A comma separated list of Mercado Pago payment type ids the checkout page leaves out, for example ticket,atm. Empty leaves none out.",
+      "setting.excludedMethods": "Excluded payment methods",
+      "setting.excludedMethods.help": "A comma separated list of Mercado Pago payment method ids the checkout page leaves out, for example visa. Empty leaves none out.",
+      "setting.maxInstallments": "Most installments",
+      "setting.maxInstallments.help": "The most installments the payer may choose, from 1 to 36. Empty leaves it to Mercado Pago and your account.",
+      "setting.defaultInstallments": "Default installments",
+      "setting.defaultInstallments.help": "The number of installments the checkout page preselects, from 1 to 36, not more than the most installments. Empty leaves it to Mercado Pago.",
+      "setting.statementDescriptor": "Statement descriptor",
+      "setting.statementDescriptor.help": "The text on the payer's card statement, at most 16 characters. Empty keeps the one saved in your Mercado Pago account.",
+      "setting.binaryMode": "Binary mode",
+      "setting.binaryMode.help": "When on, a payment is only approved or rejected at once and never left pending. This does not suit Pix and boleto, which stay pending until the payer pays, so a payment by them would be rejected. Off by default."
     },
     "ru": {
       "setting.mode": "Режим",
@@ -83,7 +166,23 @@
       "setting.liveAccessToken": "Боевой токен доступа",
       "setting.liveAccessToken.help": "Боевой токен доступа вашего приложения из раздела Your integrations, Production credentials, начинается с APP_USR-. Используется в режиме Live.",
       "setting.currency": "Валюта",
-      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Это должна быть валюта страны вашего аккаунта Mercado Pago. Счета в другой валюте не получают Mercado Pago."
+      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Это должна быть валюта страны вашего аккаунта Mercado Pago. Счета в другой валюте не получают Mercado Pago.",
+      "setting.checkoutLifetime": "Срок страницы оплаты (часы)",
+      "setting.checkoutLifetime.help": "Сколько часов страница оплаты остаётся доступной после создания, от 1 до 720. Пусто: 168, семь дней. После этого платить нельзя, и неоплаченный заказ может завершиться. Pix и boleto оплачиваются с задержкой, поэтому срок должен быть достаточным.",
+      "setting.expiryGrace": "Запас после истечения (минуты)",
+      "setting.expiryGrace.help": "Сколько минут после истечения страницы оплаты плагин ещё ждёт, прежде чем отклонить неоплаченный заказ, от 0 до 1440. Пусто: 60. Плательщик, открывший страницу перед самым истечением, ещё может завершить платёж.",
+      "setting.excludedTypes": "Исключённые типы оплаты",
+      "setting.excludedTypes.help": "Список id типов оплаты Mercado Pago через запятую, которые страница оплаты скрывает, например ticket,atm. Пусто: ничего не скрывается.",
+      "setting.excludedMethods": "Исключённые способы оплаты",
+      "setting.excludedMethods.help": "Список id способов оплаты Mercado Pago через запятую, которые страница оплаты скрывает, например visa. Пусто: ничего не скрывается.",
+      "setting.maxInstallments": "Максимум платежей в рассрочку",
+      "setting.maxInstallments.help": "Наибольшее число платежей рассрочки, которое может выбрать плательщик, от 1 до 36. Пусто: решают Mercado Pago и ваш аккаунт.",
+      "setting.defaultInstallments": "Платежей рассрочки по умолчанию",
+      "setting.defaultInstallments.help": "Число платежей рассрочки, выбранное на странице оплаты заранее, от 1 до 36, не больше максимума. Пусто: решает Mercado Pago.",
+      "setting.statementDescriptor": "Описание в выписке",
+      "setting.statementDescriptor.help": "Текст в выписке по карте плательщика, не более 16 символов. Пусто: используется текст из вашего аккаунта Mercado Pago.",
+      "setting.binaryMode": "Бинарный режим",
+      "setting.binaryMode.help": "Если включён, платёж только одобряется или отклоняется сразу и не остаётся в ожидании. Не подходит для Pix и boleto, которые остаются в ожидании до оплаты, поэтому платёж ими будет отклонён. По умолчанию выключен."
     },
     "hy": {
       "setting.mode": "Ռեժիմ",
@@ -93,7 +192,23 @@
       "setting.liveAccessToken": "Իրական հասանելիության տոկեն",
       "setting.liveAccessToken.help": "Ձեր հավելվածի արտադրական հասանելիության տոկենը Your integrations, Production credentials բաժնից, սկսվում է APP_USR-ով։ Օգտագործվում է Live ռեժիմում։",
       "setting.currency": "Արժույթ",
-      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է լինի ձեր Mercado Pago հաշվի երկրի արժույթը։ Այլ արժույթով հաշիվներին Mercado Pago չի առաջարկվում։"
+      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այն պետք է լինի ձեր Mercado Pago հաշվի երկրի արժույթը։ Այլ արժույթով հաշիվներին Mercado Pago չի առաջարկվում։",
+      "setting.checkoutLifetime": "Վճարման էջի ժամկետը (ժամ)",
+      "setting.checkoutLifetime.help": "Քանի ժամ է վճարման էջը մնում հասանելի ստեղծումից հետո՝ 1-ից 720։ Դատարկը նշանակում է 168՝ յոթ օր։ Դրանից հետո վճարել հնարավոր չէ, և չվճարված պատվերը կարող է ավարտվել։ Pix-ը և boleto-ն վճարվում են ուշ, ուստի ժամկետը բավարար պահեք։",
+      "setting.expiryGrace": "Լրանալուց հետո պաշար (րոպե)",
+      "setting.expiryGrace.help": "Վճարման էջի ժամկետը լրանալուց հետո քանի րոպե է plugin-ը դեռ սպասում՝ նախքան չվճարված պատվերը մերժելը՝ 0-ից 1440։ Դատարկը նշանակում է 60։ Էջը ժամկետի վերջին պահին բացած վճարողը դեռ կարող է ավարտել վճարումը։",
+      "setting.excludedTypes": "Բացառված վճարման տեսակներ",
+      "setting.excludedTypes.help": "Mercado Pago-ի վճարման տեսակների id-ների ստորակետով բաժանված ցանկ, որոնք վճարման էջը թաքցնում է, օրինակ՝ ticket,atm։ Դատարկի դեպքում ոչինչ չի թաքցվում։",
+      "setting.excludedMethods": "Բացառված վճարման եղանակներ",
+      "setting.excludedMethods.help": "Mercado Pago-ի վճարման եղանակների id-ների ստորակետով բաժանված ցանկ, որոնք վճարման էջը թաքցնում է, օրինակ՝ visa։ Դատարկի դեպքում ոչինչ չի թաքցվում։",
+      "setting.maxInstallments": "Առավելագույն մաս-մաս վճարումներ",
+      "setting.maxInstallments.help": "Վճարողի ընտրելի մաս-մաս վճարումների առավելագույն քանակը՝ 1-ից 36։ Դատարկի դեպքում որոշում են Mercado Pago-ն և ձեր հաշիվը։",
+      "setting.defaultInstallments": "Մաս-մաս վճարումների լռելյայն քանակ",
+      "setting.defaultInstallments.help": "Վճարման էջում նախապես ընտրված մաս-մաս վճարումների քանակը՝ 1-ից 36, ոչ ավելի, քան առավելագույնը։ Դատարկի դեպքում որոշում է Mercado Pago-ն։",
+      "setting.statementDescriptor": "Քարտի քաղվածքի նկարագրություն",
+      "setting.statementDescriptor.help": "Վճարողի քարտի քաղվածքի տեքստը՝ առավելագույնը 16 նիշ։ Դատարկի դեպքում օգտագործվում է ձեր Mercado Pago հաշվում պահվածը։",
+      "setting.binaryMode": "Երկուական ռեժիմ",
+      "setting.binaryMode.help": "Միացված լինելու դեպքում վճարումը միայն անմիջապես հաստատվում կամ մերժվում է և չի մնում սպասման մեջ։ Չի համապատասխանում Pix-ին և boleto-ին, որոնք սպասման մեջ են մինչև վճարումը, ուստի դրանցով վճարումը կմերժվի։ Լռելյայն անջատված է։"
     }
   }
 }

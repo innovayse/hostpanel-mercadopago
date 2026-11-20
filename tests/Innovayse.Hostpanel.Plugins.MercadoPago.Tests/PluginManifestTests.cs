@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -68,13 +69,6 @@ public sealed class PluginManifestTests
         Assert.Empty(manifest.ExternalOrigins);
     }
 
-    /// <summary>The gateway does not claim the cancel capability: a checkout page expires on its own.</summary>
-    [Fact]
-    public void Gateway_IsNotAPaymentCancelPlugin()
-    {
-        Assert.False(typeof(IPaymentCancelPlugin).IsAssignableFrom(typeof(MercadoPagoPaymentGateway)));
-    }
-
     /// <summary>The plugin compiles against the SDK major the host requires.</summary>
     [Fact]
     public void Plugin_IsBuiltAgainstSdkThree()
@@ -130,6 +124,64 @@ public sealed class PluginManifestTests
         Assert.True(currency.Required);
     }
 
+    /// <summary>
+    /// The checkout settings are optional and typed as the code reads them: whole numbers with the limits the code
+    /// enforces, id lists and the descriptor as text, and the binary mode as a switch.
+    /// </summary>
+    [Fact]
+    public void Manifest_DeclaresTheCheckoutSettingsAsOptionalAndTyped()
+    {
+        var settings = Load().GetSettings().ToDictionary(s => s.Key);
+        var numbers = new (string Key, decimal Min, decimal Max)[]
+        {
+            (
+                MercadoPagoConfigKeys.CheckoutLifetimeHours,
+                MercadoPagoCheckoutSettings.MinLifetimeHours,
+                MercadoPagoCheckoutSettings.MaxLifetimeHours),
+            (MercadoPagoConfigKeys.ExpiryGraceMinutes, 0, MercadoPagoCheckoutSettings.MaxExpiryGraceMinutes),
+            (
+                MercadoPagoConfigKeys.MaxInstallments,
+                MercadoPagoCheckoutSettings.MinInstallments,
+                MercadoPagoCheckoutSettings.MaxInstallmentsLimit),
+            (
+                MercadoPagoConfigKeys.DefaultInstallments,
+                MercadoPagoCheckoutSettings.MinInstallments,
+                MercadoPagoCheckoutSettings.MaxInstallmentsLimit),
+        };
+
+        foreach (var (key, min, max) in numbers)
+        {
+            Assert.Equal(PluginSettingType.Number, settings[key].Type);
+            Assert.False(settings[key].Required);
+            Assert.Equal(min, settings[key].Min);
+            Assert.Equal(max, settings[key].Max);
+        }
+
+        Assert.Equal(
+            MercadoPagoCheckoutSettings.DefaultLifetimeHours.ToString(CultureInfo.InvariantCulture),
+            settings[MercadoPagoConfigKeys.CheckoutLifetimeHours].Default);
+        Assert.Equal(
+            MercadoPagoCheckoutSettings.DefaultExpiryGraceMinutes.ToString(CultureInfo.InvariantCulture),
+            settings[MercadoPagoConfigKeys.ExpiryGraceMinutes].Default);
+        string[] texts =
+        [
+            MercadoPagoConfigKeys.ExcludedPaymentTypes,
+            MercadoPagoConfigKeys.ExcludedPaymentMethods,
+            MercadoPagoConfigKeys.StatementDescriptor,
+        ];
+        Assert.All(texts, key => Assert.Equal(PluginSettingType.Text, settings[key].Type));
+        Assert.All(texts, key => Assert.False(settings[key].Required));
+        Assert.Equal(PluginSettingType.Boolean, settings[MercadoPagoConfigKeys.BinaryMode].Type);
+        Assert.False(settings[MercadoPagoConfigKeys.BinaryMode].Required);
+    }
+
+    /// <summary>The gateway can cancel a payment, so the host may end an unpaid order's checkout pages.</summary>
+    [Fact]
+    public void Plugin_ImplementsTheCancelContract()
+    {
+        Assert.True(typeof(IPaymentCancelPlugin).IsAssignableFrom(typeof(MercadoPagoPaymentGateway)));
+    }
+
     /// <summary>Every setting key the code reads is declared, and nothing is declared that the code ignores.</summary>
     [Fact]
     public void Manifest_DeclaresExactlyTheKeysTheCodeReads()
@@ -141,6 +193,14 @@ public sealed class PluginManifestTests
             MercadoPagoConfigKeys.TestAccessToken,
             MercadoPagoConfigKeys.LiveAccessToken,
             MercadoPagoConfigKeys.Currency,
+            MercadoPagoConfigKeys.CheckoutLifetimeHours,
+            MercadoPagoConfigKeys.ExpiryGraceMinutes,
+            MercadoPagoConfigKeys.ExcludedPaymentTypes,
+            MercadoPagoConfigKeys.ExcludedPaymentMethods,
+            MercadoPagoConfigKeys.MaxInstallments,
+            MercadoPagoConfigKeys.DefaultInstallments,
+            MercadoPagoConfigKeys.StatementDescriptor,
+            MercadoPagoConfigKeys.BinaryMode,
         }.OrderBy(k => k, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(read, declared);

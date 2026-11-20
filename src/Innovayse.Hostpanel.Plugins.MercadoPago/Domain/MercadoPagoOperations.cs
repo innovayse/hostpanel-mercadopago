@@ -9,6 +9,9 @@ internal static class MercadoPagoOperations
     /// <summary>Creating the checkout preference the payer pays on.</summary>
     public const string CreatePreference = "create preference";
 
+    /// <summary>Ending a checkout preference early by moving its expiry to now.</summary>
+    public const string EndPreference = "end preference";
+
     /// <summary>Searching the checkout preferences made for one order.</summary>
     public const string SearchPreferences = "search preferences";
 

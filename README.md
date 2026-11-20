@@ -19,8 +19,9 @@ refunds it on request. It is an external plugin: a separate .NET class library t
 
 | Host operation | Mercado Pago API | Notes |
 |---|---|---|
-| Start a payment | `GET /users/me` (only for a production-looking token, in either mode), then `POST /checkout/preferences` | One item of quantity one in the configured currency, `unit_price` as an exact decimal, the order number as `external_reference`, and the host's return address as the success, pending and failure address with `auto_return` set to `approved`. The preference expires seven days after it is made (`expires`, `expiration_date_from`, `expiration_date_to`). The return address must be `https`. The payer is sent to `init_point`, which must be an `https` address on a Mercado Pago domain with no credentials in it, or the payment is refused. The order number is also the gateway order id the host stores. |
+| Start a payment | `GET /users/me` (only for a production-looking token, in either mode), then `POST /checkout/preferences` | One item of quantity one in the configured currency, `unit_price` as an exact decimal, the order number as `external_reference`, and the host's return address as the success, pending and failure address with `auto_return` set to `approved`. The preference expires after the checkout lifetime, seven days unless `checkout_lifetime_hours` says otherwise (`expires`, `expiration_date_from`, `expiration_date_to`). The settings for excluded payment types and methods, installments, the statement descriptor and binary mode are written only when they are set. The return address must be `https`. The payer is sent to `init_point`, which must be an `https` address on a Mercado Pago domain with no credentials in it, or the payment is refused. The order number is also the gateway order id the host stores. |
 | Read the status | `GET /v1/payments/search`, and `GET /checkout/preferences/search` only when no payment can still end in money | Searches the payments of the order by `external_reference`, newest first, one page of 50. See "Settlement". |
+| Cancel | `GET /v1/payments/search`, `GET /checkout/preferences/search`, then `PUT /checkout/preferences/{id}` for each open page | Ends the open checkout pages of an unpaid order. See "Cancelling an unpaid order". |
 | Refund | `GET /v1/payments/search`, then `POST /v1/payments/{id}/refunds`, or `GET /v1/payments/{id}/refunds` for a retry | A refund of the exact amount with an `X-Idempotency-Key`. See "Refunds". |
 
 Amounts: the host works in integer minor units and Mercado Pago in decimal numbers of the main unit. The conversion
@@ -38,6 +39,24 @@ Configured on the Integrations page after installing the plugin.
 | `test_access_token` | secret | no | The access token of a Mercado Pago test user. Used while the mode is `test`. Stored encrypted by the host and never logged. |
 | `live_access_token` | secret | no | The production access token of the application. Used while the mode is `live`. Stored encrypted by the host and never logged. |
 | `currency` | select (7 currencies) | yes | The one currency the plugin charges in: ARS, BRL, CLP, COP, MXN, PEN or UYU. It must be the currency of the country of your Mercado Pago account. The host offers Mercado Pago only for invoices in this currency. |
+| `checkout_lifetime_hours` | number, 1 to 720 | no | How many hours a checkout page stays payable after it is made. Empty means 168, seven days. Pix and boleto pay late, so keep it long enough for them. |
+| `expiry_grace_minutes` | number, 0 to 1440 | no | How many minutes after a page expires the plugin still waits before it declines an unpaid order. Empty means 60. A payer who opened the page just before it expired may still finish, and the two clocks may differ a little. |
+| `excluded_payment_types` | text | no | Comma separated ids of the payment types the checkout page leaves out, for example `ticket,atm` (`payment_methods.excluded_payment_types`). Each id is lower case letters, digits or underscores, at most 40 characters, at most 30 ids, none repeated. The plugin keeps no list of ids, because they differ by country and change; Mercado Pago refuses one it does not know. |
+| `excluded_payment_methods` | text | no | The same for payment methods, for example `visa` (`payment_methods.excluded_payment_methods`). |
+| `max_installments` | number, 1 to 36 | no | The most installments the payer may choose (`payment_methods.installments`). Empty leaves it to Mercado Pago. |
+| `default_installments` | number, 1 to 36 | no | The installments the page preselects (`payment_methods.default_installments`), not more than `max_installments`. Empty leaves it to Mercado Pago. |
+| `statement_descriptor` | text | no | The text on the payer's card statement (`statement_descriptor`), at most 16 characters. Empty keeps the one saved in the Mercado Pago account. |
+| `binary_mode` | boolean | no | `true` makes a payment only approved or rejected at once (`binary_mode`), never pending. **It conflicts with Pix and boleto**, which stay pending until the payer pays, so a payment by them would be rejected; leave it off, or exclude those types, when you offer them. Empty means off. |
+
+A checkout setting that is not allowed (a number outside its limits, an id that is not a plain id, a descriptor over 16
+characters, a `binary_mode` that is not `true` or `false`, default installments above the most) is refused before any
+call with an error that names the setting. A status read needs only `expiry_grace_minutes`, so a bad setting that only a
+new payment uses does not stop it.
+
+**Inputs the plugin does not read.** `PaymentInstruction.Language` is not used because Checkout Pro picks the language
+of the page from the payer. `PaymentInstruction.CustomerRef` is not used because it belongs to saved payment methods,
+which this plugin does not offer. `PaymentInstruction.PayerEmail` is not sent because Mercado Pago asks the payer for it on
+its own page.
 
 ## Test and production credentials
 
@@ -70,6 +89,13 @@ nothing is charged, while live mode would not recognise a test seller token and 
 
 A refused setting raises an error that names the setting and never the token.
 
+**Why there are two tokens and a mode.** The mode is the merchant's stated intent and the explicit guard that does not
+depend on anything Mercado Pago answers. The account read could, in principle, tell a test seller from a production
+account and make the mode and one of the tokens unnecessary, but it rests on the `test_user` tag, which is unverified
+(see "Assumptions to verify in the sandbox"), and one token setting would also make switching between test and live a
+matter of pasting credentials in and out. So the three settings stay until the tag has been confirmed with a test
+account. Removing a setting also needs a major version, because a stored value is keyed by its name.
+
 ## Settlement
 
 Payments settle only through the host's status polling: the host calls `GetStatusAsync`, which reads Mercado Pago's own
@@ -95,9 +121,10 @@ a finished attempt. The status word handed to the host as its raw status is kept
 - A payment that may still end in money (`pending`, `in_process`, `in_mediation`, `authorized`, or a status the plugin
   does not know) keeps the order pending.
 - A failed attempt (`rejected`, `cancelled`, `charged_back`) keeps the order pending while the checkout page can still
-  be paid, so the payer can try again on the same page. The checkout page expires seven days after it is made, and one
-  hour of grace is added after the expiry (`MercadoPagoPreference.ExpiryGrace`), because a payer who opened the page
-  just before it expired may still finish the payment and the two clocks may differ a little. When no payment took
+  be paid, so the payer can try again on the same page. The checkout page expires after the checkout lifetime
+  (`checkout_lifetime_hours`, seven days by default) and a grace period is added after the expiry
+  (`expiry_grace_minutes`, one hour by default), because a payer who opened the page just before it expired may still
+  finish the payment and the two clocks may differ a little. When no payment took
   money, none can still end in money, and every checkout page of the order (`GET /checkout/preferences/search`) has
   expired past the grace period, the order is `Declined` and one information line is written. A page that does not say
   it expires, or no page on record, proves nothing and the order stays pending.
@@ -116,12 +143,26 @@ and a page whose total is missing or larger than the entries it holds is raised.
 that SDK and not from a published schema, so it has to be checked in the sandbox (see "Assumptions to verify in the
 sandbox").
 
-The plugin does not implement `IPaymentCancelPlugin`, and this is a trade-off, not an oversight. Mercado Pago has no
-call that cancels a preference; the only way to close one early is to update its expiry, which needs the preference id,
-and the host stores only the order number. So the checkout page stays payable until it expires, seven days after it was
-made, even if the invoice is cancelled or paid another way in the meantime. Money paid on such a page is still found by
-the next status read as a payment of the order, and the host decides what to do with a payment for an invoice it no
-longer wants. Seven days is a constant of the plugin (`MercadoPagoRequests.PreferenceLifetime`), not a setting.
+## Cancelling an unpaid order
+
+The plugin implements `IPaymentCancelPlugin`. Mercado Pago has no call that cancels a preference; the only way to close
+one early is to move its expiry (`PUT /checkout/preferences/{id}` with `expires` and `expiration_date_to`). The gateway
+order id is the order number, not the preference id, so the plugin finds the pages through the preference search by
+`external_reference`, the same search a status read uses, and needs no id of its own to be carried:
+
+1. It searches the payments of the order. A payment that took money, or one that may still end in money (`pending`,
+   `in_process`, `authorized`, `in_mediation` or an unknown status), makes the order `NotCancellable`, and nothing is
+   touched.
+2. It searches the checkout pages of the order. None on record is `NotCancellable`, because nothing proves the payer cannot
+   pay.
+3. A page whose expiry has already passed (no grace here) is gone. When every page is gone the outcome is
+   `AlreadyCancelled`.
+4. Otherwise each open page is ended by moving its expiry to the moment of the call, and the outcome is `Cancelled`. A
+   refusal, or a page the search lists without an id, is raised, never reported as cancelled.
+
+A cancelled order is read as `Declined` by the status read once the grace period after the new expiry has passed
+(`expiry_grace_minutes`). Every attempt of a payer still makes its own preference, so an abandoned attempt stays payable
+until it expires or the host cancels it; set `checkout_lifetime_hours` to the longest you want an unpaid page to live.
 
 ## Refunds
 
@@ -152,6 +193,7 @@ not read the refunded total. The host calls the overload with the refund id.
    the access token of the test seller into `test_access_token`.
 3. For production, copy the production access token of the application into `live_access_token`.
 4. Pick the `currency` of your account's country.
+5. Optionally set the checkout lifetime, the payment types and methods to leave out, the installments, the statement descriptor and binary mode (see "Settings").
 
 ## Install
 
@@ -188,11 +230,12 @@ Layout:
 
 ```
 src/Innovayse.Hostpanel.Plugins.MercadoPago/
-  Domain/            currencies, amounts, access tokens, checkout hosts, idempotency keys, status words,
-                     the proof of payment, enums
+  Domain/            currencies, amounts, access tokens, modes, checkout settings and the checks of their ids,
+                     checkout hosts, idempotency keys, status words, the proof of payment, enums
   Application/       MercadoPagoPaymentGateway (the entry point), status mapping, Interfaces/IMercadoPagoApi (the port)
   Infrastructure/    MercadoPagoApiClient, request bodies, endpoints, MercadoPagoMapper (the one place wire
-                     records become Domain types), Dtos/ (Mercado Pago JSON, read and written), Configuration/,
+                     records become Domain types), Dtos/ (Mercado Pago JSON, read and written), Configuration/
+                     (the setting keys and MercadoPagoSettingsReader, the one place settings are read and checked),
                      Exceptions/
   plugin.json        the manifest shipped in the package
   assets/icon.svg    the plugin icon named by "icon" in plugin.json (plain SVG, no script or external reference)
@@ -273,6 +316,20 @@ against canned answers. Confirm it with a test user before going live:
   host check of an answer with it), which is a change of the plugin and not of a setting.
 - `POST /checkout/preferences` accepts `expires: true`, `expiration_date_from` and `expiration_date_to` written as
   `yyyy-MM-ddTHH:mm:ss.fff+00:00`, and an expired preference can no longer be paid.
+- **Unverified: ending a page.** `PUT /checkout/preferences/{id}` with `expires: true` and `expiration_date_to` set to
+  the present moment makes the page unpayable at once, and answers the updated preference. The update reference lists
+  the expiry fields, but does not say how an expiry in the past or equal to now is treated. Check with a test account
+  that the page of a cancelled order can no longer be paid. The search that finds the pages is the unverified one below.
+- **Not confirmed against a published list:** `payment_methods.excluded_payment_types` and
+  `excluded_payment_methods` (lists of objects with an `id`), `installments` (1 to 36 as documented),
+  `default_installments`, `statement_descriptor` (16 characters) and `binary_mode`. The documentation read confirms the
+  exclusion lists, `installments` and `binary_mode`; `default_installments` and the length of the descriptor are from the
+  API reference as remembered and need a check with a test account, as does what the page shows for each.
+- A Pix or boleto payment stays `pending` (or `in_process`) until the payer pays, and the plugin keeps the order pending
+  while the page can still be paid. Check how long Mercado Pago holds a Pix or boleto payment open for your country, and
+  set `checkout_lifetime_hours` at least that long. The plugin does not set a method specific expiry for Pix or boleto:
+  the page expiry applies to the page, and how it relates to the expiry of an already created Pix or boleto payment is
+  not documented here.
 - **Unverified: the shape of the preference search.** `GET /checkout/preferences/search` filters by `external_reference`
   and `limit`, and answers a top level `total`, the offset of the next page (`next_offset`) and `elements`, each with
   `expires` and `expiration_date_to`, and no `paging` block. That is the page type of the official Java SDK
@@ -301,6 +358,19 @@ against canned answers. Confirm it with a test user before going live:
 - The currencies in the `currency` setting use their ISO minor units here (two decimals, none for CLP), and a Mercado
   Pago account accepts them. Colombian pesos are written with two decimals.
 - The item title limit of 250 characters is a safe guess, not a documented limit.
+
+## Not implemented
+
+- Saved cards through Customers and Cards (`POST /v1/customers`, `POST /v1/customers/{id}/cards`) and a charge with
+  `POST /v1/payments`. The card token comes from the browser, so it needs the embedded token mode in the host portal,
+  which is an SDK and host change that has to be checked first, and a test account.
+- The payer's tax id (CPF, CNPJ, DNI), name, phone and billing country, invoice lines and several items on a preference,
+  because `PaymentInstruction` carries none of them. Pix and boleto prefill depends on them.
+- `notification_url` and the payment webhook: the plugin cannot push a verified settlement to the host.
+- More than one currency per plugin, a method choice per invoice such as Pix or boleto, and a method specific expiry.
+- Marketplace fees and OAuth based accounts: only needed if resellers need split payments.
+- One token setting instead of two plus the mode, and a base on the account read alone: see "Why there are two tokens and a
+  mode". It waits for a test account.
 
 ## Brand assets
 
