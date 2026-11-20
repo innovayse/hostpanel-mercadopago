@@ -72,6 +72,14 @@ internal static class MercadoPagoEndpoints
             + $"&{LimitKey}={MaxResultsPerSearch}";
     }
 
+    /// <summary>Gets the path of one checkout preference, which an update with a PUT changes.</summary>
+    /// <param name="preferenceId">The preference id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string PreferenceOf(string preferenceId)
+    {
+        return $"{Preferences}/{Uri.EscapeDataString(preferenceId)}";
+    }
+
     /// <summary>Gets the path of the refunds of one payment.</summary>
     /// <param name="paymentId">The Mercado Pago payment id; escaped so it can never change the path.</param>
     /// <returns>The path.</returns>

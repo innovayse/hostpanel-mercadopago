@@ -1,4 +1,5 @@
 using Hostpanel.Sdk.Base;
+using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Application.Interfaces;
@@ -15,27 +16,20 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 /// <summary>
 /// Mercado Pago payment gateway plugin (Checkout Pro). A payment is a checkout preference whose hosted page the payer
 /// completes on Mercado Pago; the gateway order id is the external reference the plugin gave the preference, which is
-/// the order number. The plugin searches the payments of that reference when the host asks for the status, and refunds
-/// a payment on request. It has no webhook: settlement is the host's polling of <see cref="GetStatusAsync"/>, which
-/// always reads Mercado Pago's own state. The checkout page expires after a fixed time, and the plugin reports an order
+/// the order number. The plugin searches the payments of that reference when the host asks for the status, refunds
+/// a payment on request, and cancels an unpaid order by ending its checkout pages early. It has no webhook:
+/// settlement is the host's polling of <see cref="GetStatusAsync"/>, which always reads Mercado Pago's own state. The
+/// checkout page expires after the lifetime the merchant set (seven days by default), and the plugin reports an order
 /// as declined only when its payment was refunded in full or when every checkout page of the order has expired (past
-/// a short grace period, see <see cref="MercadoPagoPreference.ExpiryGrace"/>) and no payment is left that could still
-/// end in money; while the payer can still pay it stays pending. Configured from the admin Integrations page through
-/// the <c>integration:mercadopago:*</c> settings.
+/// the merchant's grace period, see <see cref="MercadoPagoPreference.HasExpired"/>) and no payment is left that could
+/// still end in money; while the payer can still pay it stays pending. Configured from the admin Integrations page
+/// through the <c>integration:mercadopago:*</c> settings, which <see cref="MercadoPagoSettingsReader"/> reads and
+/// checks.
 /// </summary>
-public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlugin
+public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCancelPlugin
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "mercadopago";
-
-    /// <summary>The currency used until an administrator picks another.</summary>
-    private const string DefaultCurrency = "ARS";
-
-    /// <summary>The <c>mode</c> setting value that selects the access token of a test user.</summary>
-    private const string TestModeName = "test";
-
-    /// <summary>The <c>mode</c> setting value that selects the production access token.</summary>
-    private const string LiveModeName = "live";
 
     /// <summary>Structured logger, also passed through to the API client.</summary>
     private readonly ILogger<MercadoPagoPaymentGateway> _logger;
@@ -48,6 +42,9 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
 
     /// <summary>Sends the calls to Mercado Pago with a deadline and reads their answers with a limit.</summary>
     private readonly PluginHttp _pluginHttp;
+
+    /// <summary>Reads and checks the plugin's settings.</summary>
+    private readonly MercadoPagoSettingsReader _settings;
 
     /// <summary>Initializes the gateway; called by the plugin activator through its public constructor.</summary>
     /// <param name="configuration">Composed configuration carrying the integration settings.</param>
@@ -80,19 +77,26 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
         _http = httpClient;
         _time = time;
         _pluginHttp = new PluginHttp(time);
+        _settings = new MercadoPagoSettingsReader(GetConfig);
     }
 
     /// <inheritdoc/>
-    public string CurrencyCode => ConfiguredCurrency().Numeric;
+    public string CurrencyCode => _settings.Currency().Numeric;
 
     /// <inheritdoc/>
+    /// <remarks>
+    /// <see cref="PaymentInstruction.Language"/> and <see cref="PaymentInstruction.CustomerRef"/> are deliberately not
+    /// read: Checkout Pro picks the page language from the payer, and the customer reference belongs to saved payment
+    /// methods, which this plugin does not offer. <see cref="PaymentInstruction.PayerEmail"/> is not sent either,
+    /// because Mercado Pago asks the payer for it on its own page.
+    /// </remarks>
     /// <exception cref="ArgumentException">
     /// The order number is blank, or the return URL is not an absolute https address.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The amount is not above zero.</exception>
     /// <exception cref="InvalidOperationException">
-    /// A setting of the mode is missing or not understood, or the account of a production-looking token does not suit
-    /// the mode (not a test user in the test mode, a test user in the live mode).
+    /// A setting is missing or not understood, or the account of a production-looking token does not suit the mode (not
+    /// a test user in the test mode, a test user in the live mode).
     /// </exception>
     /// <exception cref="MercadoPagoApiException">
     /// Mercado Pago refused the call, could not be reached, or named a checkout page that is not its own.
@@ -110,13 +114,14 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
             throw new ArgumentException("The return URL must be an absolute https address.", nameof(instruction));
         }
 
-        var mode = ConfiguredMode();
-        var token = ValidatedAccessToken(mode);
-        var currency = ConfiguredCurrency();
+        var mode = _settings.Mode();
+        var token = _settings.AccessToken(mode);
+        var currency = _settings.Currency();
+        var checkout = _settings.Checkout();
         var client = BuildClient(token);
         await EnsureAccountSuitsModeAsync(client, mode, token, ct);
 
-        var preference = await client.CreatePreferenceAsync(instruction, currency, _time.GetUtcNow(), ct);
+        var preference = await client.CreatePreferenceAsync(instruction, currency, _time.GetUtcNow(), checkout, ct);
 
         // The payer is sent to whatever address Mercado Pago names, so only a Mercado Pago address reaches the host.
         if (string.IsNullOrEmpty(preference.Id) || !MercadoPagoHosts.IsCheckoutUrl(preference.CheckoutUrl))
@@ -138,7 +143,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
 
-        var mode = ConfiguredMode();
+        var mode = _settings.Mode();
         var client = CreateClient(mode);
         var payments = await client.FindPaymentsAsync(gatewayOrderId, ct);
         var reading = MercadoPagoPaymentStatusMapper.Map(payments, gatewayOrderId, mode);
@@ -150,7 +155,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
                 gatewayOrderId);
         }
 
-        if (reading.AllAttemptsClosed && await CheckoutPagesExpiredAsync(client, gatewayOrderId, ct))
+        if (reading.AllAttemptsClosed
+            && await CheckoutPagesExpiredAsync(client, gatewayOrderId, _settings.ExpiryGrace(), ct))
         {
             _logger.LogInformation(
                 "Mercado Pago order {OrderReference} is declined: every checkout page expired and no payment is left "
@@ -160,6 +166,65 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
         }
 
         return reading.Status;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// An order is cancelled by moving the expiry of its open checkout pages to now (<c>PUT /checkout/preferences/{id}</c>),
+    /// which Mercado Pago has no other call for. The pages are found through the preference search by the order
+    /// reference, so the gateway order id needs to carry nothing more. A payment that took money, or one that may still
+    /// end in money, makes the order <see cref="PaymentCancelOutcome.NotCancellable"/>, as does an order with no page on
+    /// record, because nothing then proves the payer cannot pay. An order whose pages have all expired is
+    /// <see cref="PaymentCancelOutcome.AlreadyCancelled"/>. A cancelled order is read as declined by the status read once
+    /// the merchant's grace period after the new expiry has passed.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="gatewayOrderId"/> is blank.</exception>
+    /// <exception cref="InvalidOperationException">A setting of the mode is missing or not understood.</exception>
+    /// <exception cref="MercadoPagoApiException">
+    /// Mercado Pago refused a call, could not be reached, or named a checkout page without an id.
+    /// </exception>
+    public async Task<PaymentCancelResult> CancelPaymentAsync(string gatewayOrderId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
+
+        var mode = _settings.Mode();
+        var client = CreateClient(mode);
+        var payments = await client.FindPaymentsAsync(gatewayOrderId, ct);
+        if (!MercadoPagoPaymentStatusMapper.Map(payments, gatewayOrderId, mode).AllAttemptsClosed)
+        {
+            return new PaymentCancelResult(PaymentCancelOutcome.NotCancellable, null);
+        }
+
+        var preferences = await client.FindPreferencesAsync(gatewayOrderId, ct);
+        if (preferences.Count == 0)
+        {
+            return new PaymentCancelResult(PaymentCancelOutcome.NotCancellable, null);
+        }
+
+        var now = _time.GetUtcNow();
+        var open = preferences.Where(preference => !preference.HasExpired(now, TimeSpan.Zero)).ToList();
+        if (open.Count == 0)
+        {
+            return new PaymentCancelResult(PaymentCancelOutcome.AlreadyCancelled, null);
+        }
+
+        foreach (var preference in open)
+        {
+            if (string.IsNullOrEmpty(preference.Id))
+            {
+                throw new MercadoPagoApiException(
+                    MercadoPagoOperations.SearchPreferences,
+                    MercadoPagoFailureKind.UnexpectedAnswer);
+            }
+
+            await client.EndPreferenceAsync(preference.Id, now, ct);
+        }
+
+        _logger.LogInformation(
+            "Mercado Pago order {OrderReference} is cancelled: {Count} open checkout pages were ended",
+            gatewayOrderId,
+            open.Count);
+        return new PaymentCancelResult(PaymentCancelOutcome.Cancelled, null);
     }
 
     /// <inheritdoc/>
@@ -233,7 +298,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
         ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amountMinor);
 
-        var mode = ConfiguredMode();
+        var mode = _settings.Mode();
         var client = CreateClient(mode);
         var payments = await client.FindPaymentsAsync(gatewayOrderId, ct);
         var settlement = MercadoPagoPaymentStatusMapper.Map(payments, gatewayOrderId, mode).Settlement
@@ -321,6 +386,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     /// </summary>
     /// <param name="client">The Mercado Pago client.</param>
     /// <param name="orderReference">The order reference the preferences were created with.</param>
+    /// <param name="grace">How long after its expiry a page still counts as payable.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns><see langword="true"/> when every checkout page of the order has expired.</returns>
     /// <exception cref="MercadoPagoApiException">
@@ -329,18 +395,21 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     private async Task<bool> CheckoutPagesExpiredAsync(
         IMercadoPagoApi client,
         string orderReference,
+        TimeSpan grace,
         CancellationToken ct)
     {
         var preferences = await client.FindPreferencesAsync(orderReference, ct);
         var now = _time.GetUtcNow();
-        return preferences.Count > 0 && preferences.All(preference => preference.HasExpired(now));
+        return preferences.Count > 0 && preferences.All(preference => preference.HasExpired(now, grace));
     }
 
     /// <summary>
     /// Checks that a production-looking token belongs to the kind of account the mode works with. The prefix cannot
     /// tell a production token from the access token of a test seller account, and a payment made with the wrong one
     /// would either take real money that the plugin believes is a test, or start payments that move no money in live
-    /// mode.
+    /// mode. Both settings stay, with the mode, because this proof rests on the <c>test_user</c> tag of the account,
+    /// which has not been confirmed against a test account (see the README), and the explicit mode is the guard that
+    /// does not depend on it.
     /// </summary>
     /// <param name="client">The Mercado Pago client built with the token.</param>
     /// <param name="mode">The configured mode.</param>
@@ -367,7 +436,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
                 ? "looks like a production token and its account is not a test user"
                 : "belongs to a test user";
             throw new InvalidOperationException(
-                $"Mercado Pago: the '{AccessTokenSetting(mode)}' setting {reason}, so no payment is started with it.");
+                $"Mercado Pago: the '{MercadoPagoSettingsReader.AccessTokenKey(mode)}' setting {reason}, "
+                + "so no payment is started with it.");
         }
     }
 
@@ -383,7 +453,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     /// </exception>
     private IMercadoPagoApi CreateClient(MercadoPagoMode mode)
     {
-        return BuildClient(ValidatedAccessToken(mode));
+        return BuildClient(_settings.AccessToken(mode));
     }
 
     /// <summary>
@@ -394,134 +464,5 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentPlug
     private MercadoPagoApiClient BuildClient(string token)
     {
         return new MercadoPagoApiClient(_http, token, _logger, _pluginHttp);
-    }
-
-    /// <summary>
-    /// Reads the access token of a mode and refuses it before any call when the credentials of the two modes cannot be
-    /// told apart, or when the token is missing or malformed.
-    /// </summary>
-    /// <param name="mode">The mode whose access token is read.</param>
-    /// <returns>The trimmed access token.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The token of the mode is missing, is not of a kind the mode accepts, or is the same as the token saved for the
-    /// other mode of the plugin.
-    /// </exception>
-    private string ValidatedAccessToken(MercadoPagoMode mode)
-    {
-        var settingKey = AccessTokenSetting(mode);
-        var token = ConfiguredAccessToken(mode)
-            ?? throw new InvalidOperationException($"Mercado Pago: '{settingKey}' setting is required.");
-
-        // Test credentials in live mode, a malformed token, or one token in both settings is refused before any call;
-        // the message names the setting, never the token.
-        if (!MercadoPagoAccessTokens.Suits(mode, token))
-        {
-            throw new InvalidOperationException(
-                $"Mercado Pago: the '{settingKey}' setting does not suit the '{MercadoPagoConfigKeys.Mode}' setting "
-                + $"({ModeName(mode)}): an access token starts with {MercadoPagoAccessTokens.ProductionPrefix} "
-                + $"(production, or a test seller account in test mode) or {MercadoPagoAccessTokens.TestPrefix} "
-                + "(test credentials, test mode only).");
-        }
-
-        var other = ConfiguredAccessToken(OtherMode(mode));
-        if (string.Equals(token, other, StringComparison.Ordinal))
-        {
-            throw new InvalidOperationException(
-                $"Mercado Pago: the '{MercadoPagoConfigKeys.TestAccessToken}' "
-                + $"and '{MercadoPagoConfigKeys.LiveAccessToken}' settings hold the same token, "
-                + "so test and live cannot be told apart.");
-        }
-
-        return token;
-    }
-
-    /// <summary>Reads the access token of a mode, without the spaces a pasted token often carries.</summary>
-    /// <param name="mode">The mode.</param>
-    /// <returns>The trimmed token, or <see langword="null"/> when the setting is empty.</returns>
-    private string? ConfiguredAccessToken(MercadoPagoMode mode)
-    {
-        var value = GetConfig(AccessTokenSetting(mode))?.Trim();
-        return string.IsNullOrEmpty(value) ? null : value;
-    }
-
-    /// <summary>Gets the setting key that holds the access token of a mode.</summary>
-    /// <param name="mode">The mode.</param>
-    /// <returns>The setting key.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
-    private static string AccessTokenSetting(MercadoPagoMode mode)
-    {
-        return mode switch
-        {
-            MercadoPagoMode.Test => MercadoPagoConfigKeys.TestAccessToken,
-            MercadoPagoMode.Live => MercadoPagoConfigKeys.LiveAccessToken,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Not a Mercado Pago mode."),
-        };
-    }
-
-    /// <summary>Gets the name of a mode as the <c>mode</c> setting writes it.</summary>
-    /// <param name="mode">The mode.</param>
-    /// <returns>The name.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
-    private static string ModeName(MercadoPagoMode mode)
-    {
-        return mode switch
-        {
-            MercadoPagoMode.Test => TestModeName,
-            MercadoPagoMode.Live => LiveModeName,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Not a Mercado Pago mode."),
-        };
-    }
-
-    /// <summary>Gets the mode that is not the given one.</summary>
-    /// <param name="mode">The mode.</param>
-    /// <returns>The other mode.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
-    private static MercadoPagoMode OtherMode(MercadoPagoMode mode)
-    {
-        return mode switch
-        {
-            MercadoPagoMode.Test => MercadoPagoMode.Live,
-            MercadoPagoMode.Live => MercadoPagoMode.Test,
-            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Not a Mercado Pago mode."),
-        };
-    }
-
-    /// <summary>
-    /// Reads the <c>mode</c> setting; an empty one means test, so a half-configured plugin moves no real money.
-    /// </summary>
-    /// <returns>The mode.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The setting holds something other than <c>test</c> or <c>live</c>.
-    /// </exception>
-    private MercadoPagoMode ConfiguredMode()
-    {
-        var raw = GetConfig(MercadoPagoConfigKeys.Mode)?.Trim();
-        if (string.IsNullOrEmpty(raw))
-        {
-            return MercadoPagoMode.Test;
-        }
-
-        return raw.ToLowerInvariant() switch
-        {
-            TestModeName => MercadoPagoMode.Test,
-            LiveModeName => MercadoPagoMode.Live,
-            _ => throw new InvalidOperationException(
-                $"Mercado Pago: the '{MercadoPagoConfigKeys.Mode}' setting must be '{TestModeName}' "
-                + $"or '{LiveModeName}'."),
-        };
-    }
-
-    /// <summary>Reads the <c>currency</c> setting, defaulting to Argentine pesos.</summary>
-    /// <returns>The currency.</returns>
-    /// <exception cref="InvalidOperationException">
-    /// The setting names a currency this plugin does not charge in.
-    /// </exception>
-    private MercadoPagoCurrency ConfiguredCurrency()
-    {
-        var raw = GetConfig(MercadoPagoConfigKeys.Currency);
-        var alpha = string.IsNullOrWhiteSpace(raw) ? DefaultCurrency : raw.Trim();
-        return MercadoPagoCurrencies.FromSetting(alpha)
-            ?? throw new InvalidOperationException(
-                $"Mercado Pago: '{alpha}' is not a currency this plugin charges in.");
     }
 }

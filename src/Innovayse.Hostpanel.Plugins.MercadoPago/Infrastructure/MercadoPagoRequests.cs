@@ -30,24 +30,22 @@ internal static class MercadoPagoRequests
     private const string DateFormat = "yyyy-MM-dd'T'HH:mm:ss.fffzzz";
 
     /// <summary>
-    /// How long a checkout page stays payable. After it the payer can no longer pay, which is what lets an order that
-    /// nobody paid end instead of staying open for ever.
-    /// </summary>
-    public static readonly TimeSpan PreferenceLifetime = TimeSpan.FromDays(7);
-
-    /// <summary>
     /// Builds the create-preference body: one item of quantity one in the configured currency, the order number as the
     /// external reference that ties every payment of the checkout to the order, the return address for every outcome,
-    /// and an expiry <see cref="PreferenceLifetime"/> after the creation.
+    /// and an expiry after the merchant's checkout lifetime, which is what lets an order that nobody paid end instead of
+    /// staying open for ever. The merchant's choices of payment methods, installments, statement descriptor and binary
+    /// mode are written only when they were set.
     /// </summary>
     /// <param name="instruction">The host's payment instruction.</param>
     /// <param name="currency">The currency of the amount.</param>
     /// <param name="createdAt">The moment the preference is created.</param>
+    /// <param name="checkout">The merchant's checkout settings.</param>
     /// <returns>The JSON body.</returns>
     public static string CreatePreference(
         PaymentInstruction instruction,
         MercadoPagoCurrency currency,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt,
+        MercadoPagoCheckoutSettings checkout)
     {
         var title = string.IsNullOrWhiteSpace(instruction.Description)
             ? InvoiceTitlePrefix + instruction.OrderNumber
@@ -65,8 +63,23 @@ internal static class MercadoPagoRequests
             AutoReturnApproved,
             true,
             Format(createdAt),
-            Format(createdAt + PreferenceLifetime));
+            Format(createdAt + checkout.Lifetime),
+            PaymentMethodsOf(checkout),
+            checkout.StatementDescriptor,
+            checkout.BinaryMode ? true : null);
         return JsonSerializer.Serialize(body, MercadoPagoJson.Options);
+    }
+
+    /// <summary>
+    /// Builds the body that ends a preference early: it expires at the given moment, so the payer can no longer pay on
+    /// its page.
+    /// </summary>
+    /// <param name="endsAt">The moment the preference stops being payable.</param>
+    /// <returns>The JSON body.</returns>
+    public static string EndPreference(DateTimeOffset endsAt)
+    {
+        return JsonSerializer.Serialize(
+            new MercadoPagoPreferenceExpiryWire(true, Format(endsAt)), MercadoPagoJson.Options);
     }
 
     /// <summary>Builds the refund body: the exact amount to give back.</summary>
@@ -77,6 +90,34 @@ internal static class MercadoPagoRequests
     {
         var body = new MercadoPagoNewRefundWire(MercadoPagoAmounts.ToDecimal(amountMinor, currency));
         return JsonSerializer.Serialize(body, MercadoPagoJson.Options);
+    }
+
+    /// <summary>Builds the <c>payment_methods</c> member from the merchant's choices.</summary>
+    /// <param name="checkout">The merchant's checkout settings.</param>
+    /// <returns>The member, or <see langword="null"/> when the merchant chose nothing for it.</returns>
+    private static MercadoPagoPaymentMethodsWire? PaymentMethodsOf(MercadoPagoCheckoutSettings checkout)
+    {
+        if (checkout.ExcludedPaymentTypes.Count == 0
+            && checkout.ExcludedPaymentMethods.Count == 0
+            && checkout.MaxInstallments is null
+            && checkout.DefaultInstallments is null)
+        {
+            return null;
+        }
+
+        return new MercadoPagoPaymentMethodsWire(
+            IdsOf(checkout.ExcludedPaymentMethods),
+            IdsOf(checkout.ExcludedPaymentTypes),
+            checkout.MaxInstallments,
+            checkout.DefaultInstallments);
+    }
+
+    /// <summary>Turns a list of ids into the entries of an exclusion list.</summary>
+    /// <param name="ids">The ids.</param>
+    /// <returns>The entries, or <see langword="null"/> for an empty list so the member is left out.</returns>
+    private static List<MercadoPagoPaymentMethodIdWire>? IdsOf(IReadOnlyList<string> ids)
+    {
+        return ids.Count == 0 ? null : ids.Select(id => new MercadoPagoPaymentMethodIdWire(id)).ToList();
     }
 
     /// <summary>Writes a moment as the date text a preference takes.</summary>

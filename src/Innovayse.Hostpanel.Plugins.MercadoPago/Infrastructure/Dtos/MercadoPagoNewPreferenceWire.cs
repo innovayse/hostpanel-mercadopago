@@ -17,4 +17,10 @@ internal sealed record MercadoPagoNewPreferenceWire(
     [property: JsonPropertyName("auto_return")] string AutoReturn,
     [property: JsonPropertyName("expires")] bool Expires,
     [property: JsonPropertyName("expiration_date_from")] string ExpirationDateFrom,
-    [property: JsonPropertyName("expiration_date_to")] string ExpirationDateTo);
+    [property: JsonPropertyName("expiration_date_to")] string ExpirationDateTo,
+    [property: JsonPropertyName("payment_methods"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    MercadoPagoPaymentMethodsWire? PaymentMethods,
+    [property: JsonPropertyName("statement_descriptor"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? StatementDescriptor,
+    [property: JsonPropertyName("binary_mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? BinaryMode);
