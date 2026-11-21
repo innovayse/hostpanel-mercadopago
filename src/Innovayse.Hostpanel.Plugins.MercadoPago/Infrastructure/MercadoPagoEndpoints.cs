@@ -80,6 +80,14 @@ internal static class MercadoPagoEndpoints
         return $"{Preferences}/{Uri.EscapeDataString(preferenceId)}";
     }
 
+    /// <summary>Gets the path of one payment, which a GET reads.</summary>
+    /// <param name="paymentId">The Mercado Pago payment id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string PaymentOf(string paymentId)
+    {
+        return $"{Payments}/{Uri.EscapeDataString(paymentId)}";
+    }
+
     /// <summary>Gets the path of the refunds of one payment.</summary>
     /// <param name="paymentId">The Mercado Pago payment id; escaped so it can never change the path.</param>
     /// <returns>The path.</returns>

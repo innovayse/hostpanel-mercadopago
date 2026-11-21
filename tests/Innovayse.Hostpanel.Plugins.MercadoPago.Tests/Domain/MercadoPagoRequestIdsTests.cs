@@ -3,7 +3,7 @@ using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Domain;
 
-/// <summary>The idempotency keys of refunds: stable for a retry, new for another refund.</summary>
+/// <summary>The idempotency keys of refunds: stable for a retry, different for another refund.</summary>
 public sealed partial class MercadoPagoRequestIdsTests
 {
     /// <summary>
@@ -101,18 +101,5 @@ public sealed partial class MercadoPagoRequestIdsTests
     public void EnsureRefundId_AcceptsTheWholeVisibleAsciiRange()
     {
         MercadoPagoRequestIds.EnsureRefundId("!~Az09-_.:/");
-    }
-
-    /// <summary>
-    /// A refund with no refund id gets a new key every time, because two refunds of one amount are both legitimate.
-    /// </summary>
-    [Fact]
-    public void ForRefund_WithoutARefundId_IsNewEachTime()
-    {
-        var first = MercadoPagoRequestIds.ForRefund();
-        var second = MercadoPagoRequestIds.ForRefund();
-
-        Assert.NotEqual(first, second);
-        Assert.Matches(KeyPattern(), first);
     }
 }

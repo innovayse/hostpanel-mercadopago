@@ -25,16 +25,6 @@ internal static class MercadoPagoRequestIds
     private const char LastVisibleAscii = '~';
 
     /// <summary>
-    /// Builds a key for one refund that cannot be retried. It is new on every call, because two refunds of the same
-    /// amount are both legitimate.
-    /// </summary>
-    /// <returns>The key, 43 characters of URL-safe base64.</returns>
-    public static string ForRefund()
-    {
-        return Digest(Guid.NewGuid().ToString("N"));
-    }
-
-    /// <summary>
     /// Builds the key for a refund from the host's stable refund id. The host reuses the id on every retry of one
     /// refund and gives another refund another id, so a retry returns the first refund instead of making a second one.
     /// The payment and the amount are part of the digest, so a key is never reused for other content. The digest is

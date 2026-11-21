@@ -87,6 +87,52 @@ public sealed class MercadoPagoApiClientTests
         Assert.True(payment.LiveMode);
     }
 
+    /// <summary>
+    /// Reading one payment asks for that payment by its id with the bearer token and reads the same members a search
+    /// result has.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetPaymentAsync_ReadsThePaymentOfTheId()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(
+            HttpMethod.Get,
+            MercadoPagoSamples.PaymentPath,
+            HttpStatusCode.OK,
+            MercadoPagoSamples.Payment(amount: "10.5", refunded: "2.25"));
+
+        var payment = await CreateClient(handler).GetPaymentAsync(MercadoPagoSamples.PaymentId, CancellationToken.None);
+
+        var sent = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, sent.Method);
+        Assert.Equal(GatewayHarness.TestAuthorization, sent.Headers["Authorization"]);
+        Assert.Equal(MercadoPagoSamples.PaymentId, payment.Id);
+        Assert.Equal(MercadoPagoPaymentStatus.Approved, payment.State);
+        Assert.Equal(MercadoPagoSamples.OrderReference, payment.ExternalReference);
+        Assert.Equal(10.5m, payment.Amount);
+        Assert.Equal(2.25m, payment.RefundedAmount);
+    }
+
+    /// <summary>A refusal or an answer that is not a payment is raised, never read as a payment.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetPaymentAsync_RaisesARefusalAndAnAnswerThatIsNotAPayment()
+    {
+        var refused = new FakeHttpMessageHandler();
+        refused.Reply(HttpMethod.Get, MercadoPagoSamples.PaymentPath, HttpStatusCode.NotFound, MercadoPagoSamples.Error());
+        var notJson = new FakeHttpMessageHandler();
+        notJson.Reply(HttpMethod.Get, MercadoPagoSamples.PaymentPath, HttpStatusCode.OK, "null");
+
+        var refusal = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(refused).GetPaymentAsync(MercadoPagoSamples.PaymentId, CancellationToken.None));
+        var unexpected = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => CreateClient(notJson).GetPaymentAsync(MercadoPagoSamples.PaymentId, CancellationToken.None));
+
+        Assert.Equal(MercadoPagoFailureKind.Rejected, refusal.Kind);
+        Assert.Equal(MercadoPagoFailureKind.UnexpectedAnswer, unexpected.Kind);
+    }
+
     /// <summary>The status word is read once, exactly: another spelling is an unknown state.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -484,6 +530,7 @@ public sealed class MercadoPagoApiClientTests
     public void Endpoints_EscapeTheIdInThePathAndTheQuery()
     {
         Assert.Equal("/v1/payments/1%2F..%2F2/refunds", MercadoPagoEndpoints.RefundsOf("1/../2"));
+        Assert.Equal("/v1/payments/1%2F..%2F2", MercadoPagoEndpoints.PaymentOf("1/../2"));
         Assert.StartsWith(
             "/v1/payments/search?external_reference=a%20b%26c%3Dd&",
             MercadoPagoEndpoints.PaymentsOf("a b&c=d"),
@@ -976,6 +1023,7 @@ public sealed class MercadoPagoApiClientTests
                 Pesos,
                 MercadoPagoSamples.Instant,
                 MercadoPagoSamples.DefaultCheckout,
+                null,
                 CancellationToken.None);
 
         var sent = Assert.Single(handler.Requests);

@@ -16,7 +16,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
 
 /// <summary>
 /// Low-level HTTP client for the Mercado Pago APIs this plugin uses: the account read, checkout preferences, the
-/// payment search and refunds. It turns every failure into a <see cref="MercadoPagoApiException"/> and never logs or
+/// payment search and read, and refunds. It turns every failure into a <see cref="MercadoPagoApiException"/> and never logs or
 /// reports the access token, a response body or the text of a transport exception. An answer is accepted only from
 /// the API host itself, and only up to <see cref="MaxResponseBytes"/>.
 /// </summary>
@@ -107,9 +107,10 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
         MercadoPagoCurrency currency,
         DateTimeOffset createdAt,
         MercadoPagoCheckoutSettings checkout,
+        string? notificationUrl,
         CancellationToken ct)
     {
-        var body = MercadoPagoRequests.CreatePreference(instruction, currency, createdAt, checkout);
+        var body = MercadoPagoRequests.CreatePreference(instruction, currency, createdAt, checkout, notificationUrl);
         var text = await SendAsync(
             HttpMethod.Post,
             MercadoPagoEndpoints.Preferences,
@@ -183,6 +184,22 @@ internal sealed class MercadoPagoApiClient : IMercadoPagoApi
         var results = RequireEntries(page.Results, MercadoPagoOperations.SearchPayments);
         EnsureComplete(page.Paging?.Total, results.Count, MercadoPagoOperations.SearchPayments);
         return results.Select(MercadoPagoMapper.ToDomain).ToList();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="MercadoPagoApiException">
+    /// Mercado Pago refused the call, could not be reached, or answered nothing usable.
+    /// </exception>
+    public async Task<MercadoPagoPayment> GetPaymentAsync(string paymentId, CancellationToken ct)
+    {
+        var text = await SendAsync(
+            HttpMethod.Get,
+            MercadoPagoEndpoints.PaymentOf(paymentId),
+            MercadoPagoOperations.GetPayment,
+            null,
+            null,
+            ct);
+        return MercadoPagoMapper.ToDomain(Read<MercadoPagoPaymentWire>(text, MercadoPagoOperations.GetPayment));
     }
 
     /// <inheritdoc/>

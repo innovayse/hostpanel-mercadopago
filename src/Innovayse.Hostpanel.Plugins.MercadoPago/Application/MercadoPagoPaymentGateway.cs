@@ -1,4 +1,5 @@
 using Hostpanel.Sdk.Base;
+using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
@@ -17,8 +18,9 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 /// Mercado Pago payment gateway plugin (Checkout Pro). A payment is a checkout preference whose hosted page the payer
 /// completes on Mercado Pago; the gateway order id is the external reference the plugin gave the preference, which is
 /// the order number. The plugin searches the payments of that reference when the host asks for the status, refunds
-/// a payment on request, and cancels an unpaid order by ending its checkout pages early. It has no webhook:
-/// settlement is the host's polling of <see cref="GetStatusAsync"/>, which always reads Mercado Pago's own state. The
+/// a payment on request, and cancels an unpaid order by ending its checkout pages early. Settlement stays the host's
+/// polling of <see cref="GetStatusAsync"/>, which always reads Mercado Pago's own state; the signed payment webhook only
+/// asks the host to poll sooner (see <see cref="MercadoPagoWebhookHandler"/>) and never marks anything paid. The
 /// checkout page expires after the lifetime the merchant set (seven days by default), and the plugin reports an order
 /// as declined only when its payment was refunded in full or when every checkout page of the order has expired (past
 /// the merchant's grace period, see <see cref="MercadoPagoPreference.HasExpired"/>) and no payment is left that could
@@ -26,7 +28,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 /// through the <c>integration:mercadopago:*</c> settings, which <see cref="MercadoPagoSettingsReader"/> reads and
 /// checks.
 /// </summary>
-public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCancelPlugin
+public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCancelPlugin, IPluginEndpoints
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "mercadopago";
@@ -87,8 +89,11 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
     /// <remarks>
     /// <see cref="PaymentInstruction.Language"/> and <see cref="PaymentInstruction.CustomerRef"/> are deliberately not
     /// read: Checkout Pro picks the page language from the payer, and the customer reference belongs to saved payment
-    /// methods, which this plugin does not offer. <see cref="PaymentInstruction.PayerEmail"/> is not sent either,
-    /// because Mercado Pago asks the payer for it on its own page.
+    /// methods, which this plugin does not offer. What the host knows of the payer is sent to prefill the page (see
+    /// <see cref="MercadoPagoPayer"/>), the invoice lines become the items when they add up to the amount (see
+    /// <see cref="MercadoPagoItems"/>), and the due date can end the page (see
+    /// <see cref="MercadoPagoCheckoutSettings.ExpiryOf"/>). Notifications are asked for only when the host gave its
+    /// callback address and the webhook secret is saved; a payment is never refused for lack of either.
     /// </remarks>
     /// <exception cref="ArgumentException">
     /// The order number is blank, or the return URL is not an absolute https address.
@@ -121,7 +126,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
         var client = BuildClient(token);
         await EnsureAccountSuitsModeAsync(client, mode, token, ct);
 
-        var preference = await client.CreatePreferenceAsync(instruction, currency, _time.GetUtcNow(), checkout, ct);
+        var preference = await client.CreatePreferenceAsync(
+            instruction, currency, _time.GetUtcNow(), checkout, NotificationUrlOf(instruction), ct);
 
         // The payer is sent to whatever address Mercado Pago names, so only a Mercado Pago address reaches the host.
         if (string.IsNullOrEmpty(preference.Id) || !MercadoPagoHosts.IsCheckoutUrl(preference.CheckoutUrl))
@@ -229,58 +235,45 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
 
     /// <inheritdoc/>
     /// <remarks>
-    /// This overload carries no refund id, so every call gets a fresh idempotency key and the refunded total is not
-    /// consulted: two refunds of the same amount are both legitimate. The host calls
-    /// <see cref="RefundAsync(RefundInstruction, CancellationToken)"/> instead.
+    /// The one route the plugin declares is Mercado Pago's payment webhook (see <see cref="MercadoPagoWebhookHandler"/>).
+    /// It refuses a notification without a valid signature, settles nothing, and only asks the host to read the order
+    /// again.
     /// </remarks>
-    public async Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
+    /// <exception cref="ArgumentNullException"><paramref name="call"/> is <see langword="null"/>.</exception>
+    /// <exception cref="MercadoPagoApiException">
+    /// Mercado Pago refused the read of the notified payment or could not be reached.
+    /// </exception>
+    public async Task<PluginReply> HandleAsync(PluginCall call, CancellationToken ct)
     {
-        return await RefundCoreAsync(gatewayOrderId, amountMinor, null, 0, ct);
+        ArgumentNullException.ThrowIfNull(call);
+
+        // The client is built only for a notification whose signature checked out, so a bad setting never decides how
+        // an unsigned call is answered.
+        var handler = new MercadoPagoWebhookHandler(
+            _settings.WebhookSecret(),
+            () => CreateClient(_settings.Mode()),
+            _logger);
+        return await handler.HandleAsync(call, ct);
     }
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The host's <see cref="RefundInstruction.RefundId"/> is the base of the idempotency key of the refund. As Mercado
-    /// Pago forgets a key after a while, the refunded total of the payment is read first: when it already covers
+    /// The host's <see cref="RefundInstruction.RefundId"/> is the base of the idempotency key of the refund. The payment
+    /// to refund is the one the host recorded as paid when <see cref="RefundInstruction.TransactionId"/> is set, read by
+    /// its id, and otherwise the one payment of the order that took money, found through the payment search. Either way
+    /// it must check out as the order's own payment of the configured mode. As Mercado Pago forgets a key after a while,
+    /// the refunded total of the payment is read first: when it already covers
     /// <see cref="RefundInstruction.AlreadyRefundedMinor"/> plus the amount, the refund happened earlier and nothing is
     /// sent; the id of that earlier refund is read from the refunds of the payment and answered, and when exactly one
     /// accepted refund of the amount cannot be found the call throws. A total that cannot be read exactly throws and
     /// nothing is sent.
     /// </remarks>
     /// <exception cref="ArgumentException">
-    /// The refund id is empty, longer than 64 characters or holds anything but visible ASCII.
+    /// The order id is blank, or the refund id is empty, longer than 64 characters or holds anything but visible ASCII.
     /// </exception>
-    public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
-    {
-        ArgumentNullException.ThrowIfNull(instruction);
-
-        // An id that is not one stable token would protect nothing, so it is refused before any call.
-        MercadoPagoRequestIds.EnsureRefundId(instruction.RefundId);
-        ArgumentOutOfRangeException.ThrowIfNegative(instruction.AlreadyRefundedMinor);
-        return await RefundCoreAsync(
-            instruction.GatewayOrderId,
-            instruction.AmountMinor,
-            instruction.RefundId,
-            instruction.AlreadyRefundedMinor,
-            ct);
-    }
-
-    /// <summary>Refunds a paid order.</summary>
-    /// <param name="gatewayOrderId">The order reference, the gateway order id of this plugin.</param>
-    /// <param name="amountMinor">The amount in minor units.</param>
-    /// <param name="hostRefundId">
-    /// The host's stable refund id, or <see langword="null"/> when the caller has none.
-    /// </param>
-    /// <param name="alreadyRefundedMinor">
-    /// What the host recorded as refunded before this refund; ignored without a refund id.
-    /// </param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>
-    /// The Mercado Pago refund id, of the refund just made or, when the refund was found to have happened already, of
-    /// the earlier one.
-    /// </returns>
-    /// <exception cref="ArgumentException"><paramref name="gatewayOrderId"/> is blank.</exception>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="amountMinor"/> is not above zero.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// The amount is not above zero, or the total the host recorded as refunded is negative.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The order is not proven paid, or the refunded total of its payment cannot be read.
     /// </exception>
@@ -288,47 +281,43 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
     /// Mercado Pago refused a call or could not be reached, the refund did not happen, or the earlier refund cannot be
     /// identified among the refunds of the payment.
     /// </exception>
-    private async Task<string> RefundCoreAsync(
-        string gatewayOrderId,
-        long amountMinor,
-        string? hostRefundId,
-        long alreadyRefundedMinor,
-        CancellationToken ct)
+    public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayOrderId);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amountMinor);
+        ArgumentNullException.ThrowIfNull(instruction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(instruction.GatewayOrderId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(instruction.AmountMinor);
+
+        // An id that is not one stable token would protect nothing, so it is refused before any call.
+        MercadoPagoRequestIds.EnsureRefundId(instruction.RefundId);
+        ArgumentOutOfRangeException.ThrowIfNegative(instruction.AlreadyRefundedMinor);
 
         var mode = _settings.Mode();
         var client = CreateClient(mode);
-        var payments = await client.FindPaymentsAsync(gatewayOrderId, ct);
-        var settlement = MercadoPagoPaymentStatusMapper.Map(payments, gatewayOrderId, mode).Settlement
-            ?? throw new InvalidOperationException(
-                "Mercado Pago: the order is not proven paid, so it cannot be refunded.");
+        var settlement = await ReadSettlementAsync(client, mode, instruction, ct);
+        var refundedMinor = settlement.RefundedMinor ?? throw new InvalidOperationException(
+            "Mercado Pago: the refunded total of the payment cannot be read, so the refund is not sent.");
 
-        if (hostRefundId is not null)
+        // Both figures are not negative, so the subtraction cannot overflow.
+        if (refundedMinor - instruction.AlreadyRefundedMinor >= instruction.AmountMinor)
         {
-            var refundedMinor = settlement.RefundedMinor ?? throw new InvalidOperationException(
-                "Mercado Pago: the refunded total of the payment cannot be read, so the refund is not sent.");
-
-            // Both figures are not negative, so the subtraction cannot overflow.
-            if (refundedMinor - alreadyRefundedMinor >= amountMinor)
-            {
-                _logger.LogInformation(
-                    "Mercado Pago refund {RefundId} of payment {PaymentId} skipped: {RefundedMinor} refunded covers "
-                    + "{AlreadyRefundedMinor} before plus {AmountMinor}",
-                    hostRefundId,
-                    settlement.PaymentId,
-                    refundedMinor,
-                    alreadyRefundedMinor,
-                    amountMinor);
-                return await EarlierRefundIdAsync(client, settlement, hostRefundId, amountMinor, ct);
-            }
+            _logger.LogInformation(
+                "Mercado Pago refund {RefundId} of payment {PaymentId} skipped: {RefundedMinor} refunded covers "
+                + "{AlreadyRefundedMinor} before plus {AmountMinor}",
+                instruction.RefundId,
+                settlement.PaymentId,
+                refundedMinor,
+                instruction.AlreadyRefundedMinor,
+                instruction.AmountMinor);
+            return await EarlierRefundIdAsync(client, settlement, instruction.RefundId, instruction.AmountMinor, ct);
         }
 
-        var key = hostRefundId is null
-            ? MercadoPagoRequestIds.ForRefund()
-            : MercadoPagoRequestIds.ForRefund(settlement.PaymentId, hostRefundId, amountMinor);
-        var refund = await client.CreateRefundAsync(settlement.PaymentId, settlement.Currency, amountMinor, key, ct);
+        var key = MercadoPagoRequestIds.ForRefund(settlement.PaymentId, instruction.RefundId, instruction.AmountMinor);
+        var refund = await client.CreateRefundAsync(
+            settlement.PaymentId,
+            settlement.Currency,
+            instruction.AmountMinor,
+            key,
+            ct);
         if (string.IsNullOrEmpty(refund.Id) || !refund.IsAccepted())
         {
             _logger.LogWarning(
@@ -339,6 +328,56 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
         }
 
         return refund.Id;
+    }
+
+    /// <summary>
+    /// Works out the address Mercado Pago sends notifications to. A notification could not be verified without the
+    /// secret, so none is asked for until it is saved; and without the callback address of the host there is no address
+    /// to give.
+    /// </summary>
+    /// <param name="instruction">The host's payment instruction.</param>
+    /// <returns>The address, or <see langword="null"/> to ask for no notifications.</returns>
+    private string? NotificationUrlOf(PaymentInstruction instruction)
+    {
+        return _settings.WebhookSecret() is null
+            ? null
+            : MercadoPagoWebhook.NotificationUrl(instruction.CallbackBaseUrl);
+    }
+
+    /// <summary>
+    /// Finds the proof of payment a refund is made against. When the host handed back the transaction id it recorded,
+    /// that one payment is read by its id, which leaves no doubt about which payment is meant; otherwise (a payment
+    /// recorded before the host kept the id) the payments of the order are searched and exactly one of them must have
+    /// taken money. Both paths end in <see cref="MercadoPagoSettlement.TryCreate"/>, so a payment is refundable only
+    /// when it is the order's own, of the configured mode, in a known currency with an amount that reads exactly.
+    /// </summary>
+    /// <param name="client">The Mercado Pago client.</param>
+    /// <param name="mode">The configured mode, which the payment must belong to.</param>
+    /// <param name="instruction">The refund the host asked for.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The proof of payment.</returns>
+    /// <exception cref="InvalidOperationException">The order is not proven paid.</exception>
+    /// <exception cref="MercadoPagoApiException">Mercado Pago refused the call or could not be reached.</exception>
+    private async Task<MercadoPagoSettlement> ReadSettlementAsync(
+        IMercadoPagoApi client,
+        MercadoPagoMode mode,
+        RefundInstruction instruction,
+        CancellationToken ct)
+    {
+        MercadoPagoSettlement? settlement;
+        if (string.IsNullOrWhiteSpace(instruction.TransactionId))
+        {
+            var payments = await client.FindPaymentsAsync(instruction.GatewayOrderId, ct);
+            settlement = MercadoPagoPaymentStatusMapper.Map(payments, instruction.GatewayOrderId, mode).Settlement;
+        }
+        else
+        {
+            var payment = await client.GetPaymentAsync(instruction.TransactionId, ct);
+            settlement = MercadoPagoSettlement.TryCreate(payment, instruction.GatewayOrderId, mode);
+        }
+
+        return settlement ?? throw new InvalidOperationException(
+            "Mercado Pago: the order is not proven paid, so it cannot be refunded.");
     }
 
     /// <summary>

@@ -18,6 +18,9 @@ internal static class MercadoPagoOperations
     /// <summary>Searching the payments made for one order.</summary>
     public const string SearchPayments = "search payments";
 
+    /// <summary>Reading one payment by its id.</summary>
+    public const string GetPayment = "get payment";
+
     /// <summary>Reading the account an access token belongs to.</summary>
     public const string ReadAccount = "read account";
 

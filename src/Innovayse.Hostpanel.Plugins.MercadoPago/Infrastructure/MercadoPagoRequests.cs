@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
+using Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Dtos;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
@@ -9,19 +10,10 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure;
 /// <summary>Builds the JSON bodies this plugin sends to Mercado Pago, from the typed wire records.</summary>
 internal static class MercadoPagoRequests
 {
-    /// <summary>The only quantity of the item: an invoice is one thing, so the item asks for exactly one.</summary>
-    private const int SingleQuantity = 1;
-
     /// <summary>
     /// The value that sends the payer back to the return address on their own once the payment is approved.
     /// </summary>
     private const string AutoReturnApproved = "approved";
-
-    /// <summary>The prefix of the title given to the item of an invoice that has no description.</summary>
-    private const string InvoiceTitlePrefix = "Invoice ";
-
-    /// <summary>The longest item title this plugin sends; a longer text is cut here.</summary>
-    private const int MaxTitleLength = 250;
 
     /// <summary>
     /// The format of a date in a preference: ISO 8601 with milliseconds and an offset, as the Preferences API shows it
@@ -30,43 +22,47 @@ internal static class MercadoPagoRequests
     private const string DateFormat = "yyyy-MM-dd'T'HH:mm:ss.fffzzz";
 
     /// <summary>
-    /// Builds the create-preference body: one item of quantity one in the configured currency, the order number as the
-    /// external reference that ties every payment of the checkout to the order, the return address for every outcome,
-    /// and an expiry after the merchant's checkout lifetime, which is what lets an order that nobody paid end instead of
+    /// Builds the create-preference body: the items the invoice is billed as (see <see cref="MercadoPagoItems"/>) in the
+    /// configured currency, the order number as the external reference that ties every payment of the checkout to the
+    /// order, the return address for every outcome, and an expiry (see
+    /// <see cref="MercadoPagoCheckoutSettings.ExpiryOf"/>), which is what lets an order that nobody paid end instead of
     /// staying open for ever. The merchant's choices of payment methods, installments, statement descriptor and binary
-    /// mode are written only when they were set.
+    /// mode, what is known of the payer, and the notification address are written only when they were set.
     /// </summary>
     /// <param name="instruction">The host's payment instruction.</param>
     /// <param name="currency">The currency of the amount.</param>
     /// <param name="createdAt">The moment the preference is created.</param>
     /// <param name="checkout">The merchant's checkout settings.</param>
+    /// <param name="notificationUrl">The address Mercado Pago sends notifications to, or <see langword="null"/>.</param>
     /// <returns>The JSON body.</returns>
     public static string CreatePreference(
         PaymentInstruction instruction,
         MercadoPagoCurrency currency,
         DateTimeOffset createdAt,
-        MercadoPagoCheckoutSettings checkout)
+        MercadoPagoCheckoutSettings checkout,
+        string? notificationUrl = null)
     {
-        var title = string.IsNullOrWhiteSpace(instruction.Description)
-            ? InvoiceTitlePrefix + instruction.OrderNumber
-            : instruction.Description.Trim();
-        var item = new MercadoPagoItemWire(
-            MercadoPagoText.Limit(title, MaxTitleLength),
-            SingleQuantity,
-            currency.Alpha,
-            MercadoPagoAmounts.ToDecimal(instruction.AmountMinor, currency));
+        var items = MercadoPagoItems.From(instruction)
+            .Select(item => new MercadoPagoItemWire(
+                item.Title,
+                item.Quantity,
+                currency.Alpha,
+                MercadoPagoAmounts.ToDecimal(item.UnitAmountMinor, currency)))
+            .ToList();
         var returnUrl = instruction.ReturnUrl;
         var body = new MercadoPagoNewPreferenceWire(
-            [item],
+            items,
             instruction.OrderNumber,
             new MercadoPagoBackUrlsWire(returnUrl, returnUrl, returnUrl),
             AutoReturnApproved,
             true,
             Format(createdAt),
-            Format(createdAt + checkout.Lifetime),
+            Format(checkout.ExpiryOf(createdAt, instruction.DueAt)),
             PaymentMethodsOf(checkout),
             checkout.StatementDescriptor,
-            checkout.BinaryMode ? true : null);
+            checkout.BinaryMode ? true : null,
+            PayerOf(MercadoPagoPayer.From(instruction)),
+            notificationUrl);
         return JsonSerializer.Serialize(body, MercadoPagoJson.Options);
     }
 
@@ -90,6 +86,36 @@ internal static class MercadoPagoRequests
     {
         var body = new MercadoPagoNewRefundWire(MercadoPagoAmounts.ToDecimal(amountMinor, currency));
         return JsonSerializer.Serialize(body, MercadoPagoJson.Options);
+    }
+
+    /// <summary>Builds the <c>payer</c> member from what the plugin knows of the payer.</summary>
+    /// <param name="payer">The payer, or <see langword="null"/> when nothing is known.</param>
+    /// <returns>The member, or <see langword="null"/> so it is left out.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The kind of identification has no name on the wire.</exception>
+    private static MercadoPagoPayerWire? PayerOf(MercadoPagoPayer? payer)
+    {
+        if (payer is null)
+        {
+            return null;
+        }
+
+        var identification = payer.Identification is { } document
+            ? new MercadoPagoIdentificationWire(IdentificationTypeName(document.Type), document.Number)
+            : null;
+        return new MercadoPagoPayerWire(payer.Email, payer.Name, identification);
+    }
+
+    /// <summary>Gets the name Mercado Pago gives a kind of identification.</summary>
+    /// <param name="type">The kind.</param>
+    /// <returns>The wire name.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="type"/> is not a defined kind.</exception>
+    private static string IdentificationTypeName(MercadoPagoIdentificationType type)
+    {
+        return type switch
+        {
+            MercadoPagoIdentificationType.Cpf => "CPF",
+            _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Not a payer identification type."),
+        };
     }
 
     /// <summary>Builds the <c>payment_methods</c> member from the merchant's choices.</summary>

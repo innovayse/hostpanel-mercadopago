@@ -86,6 +86,15 @@ internal sealed class GatewayHarness
         return this;
     }
 
+    /// <summary>Makes the read of the sample payment by its id answer with the given payment.</summary>
+    /// <param name="payment">The payment, as a JSON object.</param>
+    /// <returns>The harness.</returns>
+    public GatewayHarness PaymentRead(string payment)
+    {
+        Handler.Reply(HttpMethod.Get, MercadoPagoSamples.PaymentPath, HttpStatusCode.OK, payment);
+        return this;
+    }
+
     /// <summary>Makes the preference search answer with the given preferences.</summary>
     /// <param name="preferences">The preferences, as JSON objects.</param>
     /// <returns>The harness.</returns>

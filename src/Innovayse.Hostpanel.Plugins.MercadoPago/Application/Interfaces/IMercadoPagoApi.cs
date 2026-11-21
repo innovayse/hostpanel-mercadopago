@@ -22,6 +22,9 @@ internal interface IMercadoPagoApi
     /// <param name="currency">The currency to charge in.</param>
     /// <param name="createdAt">The moment the preference is created, from which its lifetime runs.</param>
     /// <param name="checkout">The merchant's checkout settings: its lifetime and the choices for the page.</param>
+    /// <param name="notificationUrl">
+    /// The https address Mercado Pago sends notifications about the payment to, or <see langword="null"/> to ask for none.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The created preference.</returns>
     Task<MercadoPagoPreference> CreatePreferenceAsync(
@@ -29,6 +32,7 @@ internal interface IMercadoPagoApi
         MercadoPagoCurrency currency,
         DateTimeOffset createdAt,
         MercadoPagoCheckoutSettings checkout,
+        string? notificationUrl,
         CancellationToken ct);
 
     /// <summary>
@@ -52,6 +56,12 @@ internal interface IMercadoPagoApi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The payments; empty when the payer has not paid yet.</returns>
     Task<IReadOnlyList<MercadoPagoPayment>> FindPaymentsAsync(string externalReference, CancellationToken ct);
+
+    /// <summary>Reads one payment by its Mercado Pago id.</summary>
+    /// <param name="paymentId">The Mercado Pago payment id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The payment.</returns>
+    Task<MercadoPagoPayment> GetPaymentAsync(string paymentId, CancellationToken ct);
 
     /// <summary>Lists the refunds already made against a payment.</summary>
     /// <param name="paymentId">The Mercado Pago payment id.</param>
