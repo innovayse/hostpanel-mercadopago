@@ -7,26 +7,24 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Domain;
 /// </summary>
 public sealed class MercadoPagoCurrenciesTests
 {
-    /// <summary>Each supported currency carries its ISO numeric code and its number of decimals.</summary>
+    /// <summary>Each supported currency carries its ISO numeric code.</summary>
     /// <param name="alpha">The alphabetic code.</param>
     /// <param name="numeric">The expected numeric code.</param>
-    /// <param name="exponent">The expected number of decimals.</param>
     [Theory]
-    [InlineData("ARS", "032", 2)]
-    [InlineData("BRL", "986", 2)]
-    [InlineData("CLP", "152", 0)]
-    [InlineData("COP", "170", 2)]
-    [InlineData("MXN", "484", 2)]
-    [InlineData("PEN", "604", 2)]
-    [InlineData("UYU", "858", 2)]
-    public void FromSetting_FindsEachSupportedCurrency(string alpha, string numeric, int exponent)
+    [InlineData("ARS", "032")]
+    [InlineData("BRL", "986")]
+    [InlineData("CLP", "152")]
+    [InlineData("COP", "170")]
+    [InlineData("MXN", "484")]
+    [InlineData("PEN", "604")]
+    [InlineData("UYU", "858")]
+    public void FromSetting_FindsEachSupportedCurrency(string alpha, string numeric)
     {
         var currency = MercadoPagoCurrencies.FromSetting(alpha);
 
         Assert.NotNull(currency);
         Assert.Equal(alpha, currency.Alpha);
         Assert.Equal(numeric, currency.Numeric);
-        Assert.Equal(exponent, currency.Exponent);
     }
 
     /// <summary>The operator's setting is read in any case.</summary>

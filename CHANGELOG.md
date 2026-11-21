@@ -6,6 +6,13 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-11-21
+
+### Changed
+
+- Built on `Hostpanel.Sdk` 3.11.0. `minHostVersion` is now 0.8.0, the first host release that ships `Hostpanel.Sdk` 3.11.0, because the plugin now calls `PluginMoney`, which an older host does not have.
+- The conversion between the host's minor units and Mercado Pago's decimal amounts now uses `PluginMoney` of the SDK, and the plugin no longer keeps the number of decimals of each currency in its own table. The amounts are the same value as before, but the JSON now carries the scale of the currency, so ten pesos and fifty centavos is written `10.50` where it was `10.5`. A currency with no minor unit such as the Chilean peso is still written without a fraction, and an amount that is not a whole number of minor units, is negative or does not fit is still read as unknown.
+
 ## [1.1.0] - 2026-11-20
 
 ### Added

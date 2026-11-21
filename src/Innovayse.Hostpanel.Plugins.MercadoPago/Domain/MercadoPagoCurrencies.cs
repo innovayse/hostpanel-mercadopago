@@ -9,13 +9,13 @@ internal static class MercadoPagoCurrencies
     /// <summary>The currencies offered in the <c>currency</c> setting.</summary>
     private static readonly MercadoPagoCurrency[] Supported =
     [
-        new("ARS", "032", 2),
-        new("BRL", "986", 2),
-        new("CLP", "152", 0),
-        new("COP", "170", 2),
-        new("MXN", "484", 2),
-        new("PEN", "604", 2),
-        new("UYU", "858", 2),
+        new("ARS", "032"),
+        new("BRL", "986"),
+        new("CLP", "152"),
+        new("COP", "170"),
+        new("MXN", "484"),
+        new("PEN", "604"),
+        new("UYU", "858"),
     ];
 
     /// <summary>
