@@ -19,10 +19,10 @@ refunds it on request. It is an external plugin: a separate .NET class library t
 
 | Host operation | Mercado Pago API | Notes |
 |---|---|---|
-| Start a payment | `GET /users/me` (only for a production-looking token, in either mode), then `POST /checkout/preferences` | One item of quantity one in the configured currency, `unit_price` as an exact decimal, the order number as `external_reference`, and the host's return address as the success, pending and failure address with `auto_return` set to `approved`. The preference expires after the checkout lifetime, seven days unless `checkout_lifetime_hours` says otherwise (`expires`, `expiration_date_from`, `expiration_date_to`). The settings for excluded payment types and methods, installments, the statement descriptor and binary mode are written only when they are set. The return address must be `https`. The payer is sent to `init_point`, which must be an `https` address on a Mercado Pago domain with no credentials in it, or the payment is refused. The order number is also the gateway order id the host stores. |
+| Start a payment | `GET /users/me` (only for a production-looking token, in either mode), then `POST /checkout/preferences` | The invoice lines of the host as items when they add up exactly to the invoice total (whole quantities, positive prices, at most 20 lines), otherwise one item of quantity one for the whole invoice, in the configured currency, `unit_price` as an exact decimal, the order number as `external_reference`, and the host's return address as the success, pending and failure address with `auto_return` set to `approved`. The preference expires after the checkout lifetime, seven days unless `checkout_lifetime_hours` says otherwise (`expires`, `expiration_date_from`, `expiration_date_to`). The settings for excluded payment types and methods, installments, the statement descriptor and binary mode are written only when they are set. The return address must be `https`. The payer is sent to `init_point`, which must be an `https` address on a Mercado Pago domain with no credentials in it, or the payment is refused. The order number is also the gateway order id the host stores. |
 | Read the status | `GET /v1/payments/search`, and `GET /checkout/preferences/search` only when no payment can still end in money | Searches the payments of the order by `external_reference`, newest first, one page of 50. See "Settlement". |
 | Cancel | `GET /v1/payments/search`, `GET /checkout/preferences/search`, then `PUT /checkout/preferences/{id}` for each open page | Ends the open checkout pages of an unpaid order. See "Cancelling an unpaid order". |
-| Refund | `GET /v1/payments/search`, then `POST /v1/payments/{id}/refunds`, or `GET /v1/payments/{id}/refunds` for a retry | A refund of the exact amount with an `X-Idempotency-Key`. See "Refunds". |
+| Refund | `GET /v1/payments/{id}` (or `GET /v1/payments/search` without a transaction id), then `POST /v1/payments/{id}/refunds`, or `GET /v1/payments/{id}/refunds` for a retry | A refund of the exact amount with an `X-Idempotency-Key`. See "Refunds". |
 
 Amounts: the host works in integer minor units and Mercado Pago in decimal numbers of the main unit. The conversion
 moves the decimal point by the currency's exponent and never rounds. An amount from Mercado Pago that is not exactly a
@@ -47,6 +47,8 @@ Configured on the Integrations page after installing the plugin.
 | `default_installments` | number, 1 to 36 | no | The installments the page preselects (`payment_methods.default_installments`), not more than `max_installments`. Empty leaves it to Mercado Pago. |
 | `statement_descriptor` | text | no | The text on the payer's card statement (`statement_descriptor`), at most 16 characters. Empty keeps the one saved in the Mercado Pago account. |
 | `binary_mode` | boolean | no | `true` makes a payment only approved or rejected at once (`binary_mode`), never pending. **It conflicts with Pix and boleto**, which stay pending until the payer pays, so a payment by them would be rejected; leave it off, or exclude those types, when you offer them. Empty means off. |
+| `expire_at_due_date` | boolean | no | `true` ends the checkout page of an invoice with a due date at that date instead of after the checkout lifetime, and never later than 720 hours from now. Pix and boleto paid after the due date are then refused by the checkout. Empty means off. |
+| `webhook_secret` | secret | no | The secret of your Mercado Pago application that signs its notifications (Your integrations, Webhooks, Configure notification). With it saved the plugin asks for notifications and checks their signature; empty asks for none and refuses every notification. Stored encrypted by the host and never logged. |
 
 A checkout setting that is not allowed (a number outside its limits, an id that is not a plain id, a descriptor over 16
 characters, a `binary_mode` that is not `true` or `false`, default installments above the most) is refused before any
@@ -55,8 +57,10 @@ new payment uses does not stop it.
 
 **Inputs the plugin does not read.** `PaymentInstruction.Language` is not used because Checkout Pro picks the language
 of the page from the payer. `PaymentInstruction.CustomerRef` is not used because it belongs to saved payment methods,
-which this plugin does not offer. `PaymentInstruction.PayerEmail` is not sent because Mercado Pago asks the payer for it on
-its own page.
+which this plugin does not offer. What the host knows of the payer is sent to prefill the checkout page: the email, the name as
+one text and, for a Brazilian payer, the CPF (eleven digits). The phone is not sent, because Mercado Pago takes an area
+code and a number apart and the host gives one text. No other tax id is sent, because its type depends on the country
+and has not been confirmed (see "Not implemented"). None of it is ever logged.
 
 ## Test and production credentials
 
@@ -99,7 +103,7 @@ account. Removing a setting also needs a major version, because a stored value i
 ## Settlement
 
 Payments settle only through the host's status polling: the host calls `GetStatusAsync`, which reads Mercado Pago's own
-state every time. The plugin takes no webhook, so the manifest declares no route, no capability and no external origin.
+state every time. The signed payment webhook (see "Webhook") only asks the host to read an order sooner; it never marks anything paid.
 
 An order is `Paid` only when **exactly one** payment of the search is `approved` and that payment checks out: its
 `external_reference` equals the order the host asked about, its `live_mode` matches the mode, its currency is exactly
@@ -143,6 +147,25 @@ and a page whose total is missing or larger than the entries it holds is raised.
 that SDK and not from a published schema, so it has to be checked in the sandbox (see "Assumptions to verify in the
 sandbox").
 
+## Webhook
+
+The manifest declares the `endpoints` capability and one callback route, `POST /webhook`. When the host gives its
+callback address (`PaymentInstruction.CallbackBaseUrl`) and `webhook_secret` is saved, a new preference asks Mercado Pago
+to notify that address (`notification_url`). Without either, no notification is asked for and payments work as before
+through the host's status polling. A missing callback address never refuses a payment.
+
+A notification is handled in this order:
+
+1. The signature is checked first, in constant time, against the secret. A notification without a valid one, or any
+   notification while no secret is saved, is answered `403` and nothing else is read or done.
+2. A valid notification of another type than `payment`, or without a payment id, is answered `200` and ignored.
+3. For a payment the plugin reads it (`GET /v1/payments/{data.id}`), takes its `external_reference`, which is the order
+   number, and asks the host to read that order again (`RequestOrderReadAsync`). A host without that capability is just
+   answered `200`. A payment Mercado Pago cannot give makes the call fail, so Mercado Pago sends the notification again.
+
+The notification never marks anything paid: the host answers by calling the status read, which asks Mercado Pago itself.
+No setting turns the signature check off.
+
 ## Cancelling an unpaid order
 
 The plugin implements `IPaymentCancelPlugin`. Mercado Pago has no call that cancels a preference; the only way to close
@@ -170,8 +193,11 @@ The host calls `RefundAsync(RefundInstruction)`:
 
 1. A `RefundId` that is empty, longer than 64 characters or holds anything but visible ASCII (a space, a line break, a
    control character, a non ASCII letter) is refused before any call, because the id is what makes a retry safe.
-2. The plugin searches the order's payments and requires the same proof of payment as a status read, with exactly one
-   payment that took money.
+2. When the host hands back the transaction id it recorded as paid, the plugin reads that one payment
+   (`GET /v1/payments/{id}`), which leaves no doubt about which payment is meant. Without an id (a payment recorded before
+   the host kept it) it searches the order's payments and requires exactly one payment that took money. Either way the
+   payment needs the same proof as a status read: it is the order's own, of the configured mode, in a known currency, with
+   an amount that reads exactly.
 3. The refunded total of the payment (`transaction_amount_refunded`) must be readable exactly, or the plugin throws and
    sends nothing.
 4. When that total is at least `AlreadyRefundedMinor` plus the amount, the refund already happened and nothing is sent.
@@ -183,8 +209,6 @@ The host calls `RefundAsync(RefundInstruction)`:
    amount, so a retry returns the first refund. The refund must come back `approved` or `in_process`; a rejected,
    cancelled or unknown status is raised and never reported as done.
 
-The overload without a refund id cannot tell a retry from a new refund: it sends under a fresh key every time and does
-not read the refunded total. The host calls the overload with the refund id.
 
 ## Set up in Mercado Pago
 
@@ -231,8 +255,10 @@ Layout:
 ```
 src/Innovayse.Hostpanel.Plugins.MercadoPago/
   Domain/            currencies, amounts, access tokens, modes, checkout settings and the checks of their ids,
-                     checkout hosts, idempotency keys, status words, the proof of payment, enums
-  Application/       MercadoPagoPaymentGateway (the entry point), status mapping, Interfaces/IMercadoPagoApi (the port)
+                     checkout hosts, idempotency keys, status words, the proof of payment, the items and the payer of a
+                     preference, the webhook signature, enums
+  Application/       MercadoPagoPaymentGateway (the entry point), status mapping, the webhook handler,
+                     Interfaces/IMercadoPagoApi (the port)
   Infrastructure/    MercadoPagoApiClient, request bodies, endpoints, MercadoPagoMapper (the one place wire
                      records become Domain types), Dtos/ (Mercado Pago JSON, read and written), Configuration/
                      (the setting keys and MercadoPagoSettingsReader, the one place settings are read and checked),
@@ -358,15 +384,36 @@ against canned answers. Confirm it with a test user before going live:
 - The currencies in the `currency` setting use their ISO minor units here (two decimals, none for CLP), and a Mercado
   Pago account accepts them. Colombian pesos are written with two decimals.
 - The item title limit of 250 characters is a safe guess, not a documented limit.
+- **Unverified: the preference `payer` object.** The reference example shows `payer.name`, `payer.email` and
+  `payer.identification` with `type: "CPF"`. Whether a name sent without a surname, or a CPF with a wrong check digit, is
+  accepted when the preference is created is not documented. If Mercado Pago refuses the preference for the payer, the
+  fix is a change of the plugin, so create one payment with a Brazilian test payer first.
+- **Unverified: several items.** The reference example shows `items` with `title`, `description`, `quantity`,
+  `unit_price` and `currency_id`. The plugin sends only the title, a whole quantity and the unit price, at most 20
+  items, and falls back to one item above that because no maximum is documented.
+- **Unverified: signed notifications from a preference.** The signature scheme is documented for the notifications
+  configured in Your integrations: `x-signature` as `ts=<timestamp>,v1=<hex>`, the HMAC SHA256 in hex of
+  `id:[data.id];request-id:[x-request-id];ts:[ts];` with the secret of the application, the `data.id` query parameter in
+  lower case when it is only letters and digits, and a part left out when its value is absent. The documentation does not
+  say that a notification asked for through `notification_url` of a preference is signed the same way. If it is not,
+  every such notification is refused (403) and settlement stays with the status polling, which is safe. The plugin does
+  not check the age of `ts`, because a repeated valid notification only costs one more read. One secret is kept for both
+  modes, because the documentation describes one secret per application; Mercado Pago sends no notification for
+  payments made with test credentials, so test the webhook with the simulator in Your integrations.
+- `GET /v1/payments/{id}` answers one payment with the same members a search result has (`id`, `status`,
+  `external_reference`, `currency_id`, `transaction_amount`, `transaction_amount_refunded`, `live_mode`).
 
 ## Not implemented
 
 - Saved cards through Customers and Cards (`POST /v1/customers`, `POST /v1/customers/{id}/cards`) and a charge with
   `POST /v1/payments`. The card token comes from the browser, so it needs the embedded token mode in the host portal,
   which is an SDK and host change that has to be checked first, and a test account.
-- The payer's tax id (CPF, CNPJ, DNI), name, phone and billing country, invoice lines and several items on a preference,
-  because `PaymentInstruction` carries none of them. Pix and boleto prefill depends on them.
-- `notification_url` and the payment webhook: the plugin cannot push a verified settlement to the host.
+- The payer's phone, and every tax id other than a Brazilian CPF (a CNPJ, DNI, CUIT, RUT, RFC and so on). Mercado Pago
+  takes the phone as an area code and a number, which the host's single phone text does not give, and the type of a tax
+  id depends on the country and is not confirmed for the preference, so nothing is guessed. Pix and boleto prefill
+  benefits from them.
+- A payment settled by a notification: the webhook only asks the host to read the order, and the status read stays the
+  one thing that decides an order is paid.
 - More than one currency per plugin, a method choice per invoice such as Pix or boleto, and a method specific expiry.
 - Marketplace fees and OAuth based accounts: only needed if resellers need split payments.
 - One token setting instead of two plus the mode, and a base on the account read alone: see "Why there are two tokens and a

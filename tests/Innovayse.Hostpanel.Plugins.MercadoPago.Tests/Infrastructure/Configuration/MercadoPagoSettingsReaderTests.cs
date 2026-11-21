@@ -22,5 +22,37 @@ public sealed class MercadoPagoSettingsReaderTests
         Assert.Null(defaults.DefaultInstallments);
         Assert.Null(defaults.StatementDescriptor);
         Assert.False(defaults.BinaryMode);
+        Assert.False(defaults.ExpireAtDueDate);
+        Assert.Null(new MercadoPagoSettingsReader(_ => null).WebhookSecret());
+    }
+
+    /// <summary>The due date switch reads true and false in any case, and refuses anything else with the setting named.</summary>
+    [Fact]
+    public void Checkout_ReadsTheDueDateSwitch()
+    {
+        MercadoPagoSettingsReader Reader(string? value)
+        {
+            return new MercadoPagoSettingsReader(key => key == MercadoPagoConfigKeys.ExpireAtDueDate ? value : null);
+        }
+
+        Assert.True(Reader("TRUE").Checkout().ExpireAtDueDate);
+        Assert.False(Reader("false").Checkout().ExpireAtDueDate);
+        Assert.False(Reader(" ").Checkout().ExpireAtDueDate);
+        var ex = Assert.Throws<InvalidOperationException>(() => Reader("yes").Checkout());
+        Assert.Contains(MercadoPagoConfigKeys.ExpireAtDueDate, ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The webhook secret is read trimmed, and an empty one is none.</summary>
+    [Fact]
+    public void WebhookSecret_IsTrimmedAndEmptyIsNone()
+    {
+        MercadoPagoSettingsReader Reader(string? value)
+        {
+            return new MercadoPagoSettingsReader(key => key == MercadoPagoConfigKeys.WebhookSecret ? value : null);
+        }
+
+        Assert.Equal("secret", Reader("  secret ").WebhookSecret());
+        Assert.Null(Reader("  ").WebhookSecret());
+        Assert.Null(Reader(null).WebhookSecret());
     }
 }

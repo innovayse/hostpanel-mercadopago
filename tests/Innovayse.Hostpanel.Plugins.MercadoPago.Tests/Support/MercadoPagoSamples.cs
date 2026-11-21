@@ -47,6 +47,9 @@ internal static class MercadoPagoSamples
     /// <summary>The path of the payment search.</summary>
     public const string SearchPath = "/v1/payments/search";
 
+    /// <summary>The path of the sample payment, which a read by id goes to.</summary>
+    public const string PaymentPath = "/v1/payments/1234567890";
+
     /// <summary>The path of the refunds of the sample payment.</summary>
     public const string RefundsPath = "/v1/payments/1234567890/refunds";
 

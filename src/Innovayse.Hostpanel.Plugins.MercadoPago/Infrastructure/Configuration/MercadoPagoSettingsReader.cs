@@ -164,7 +164,16 @@ internal sealed class MercadoPagoSettingsReader
             maxInstallments,
             defaultInstallments,
             StatementDescriptor(),
-            BinaryMode());
+            Switch(MercadoPagoConfigKeys.BinaryMode),
+            Switch(MercadoPagoConfigKeys.ExpireAtDueDate));
+    }
+
+    /// <summary>Reads the secret that signs the notifications of the Mercado Pago application.</summary>
+    /// <returns>The trimmed secret, or <see langword="null"/> when the setting is empty.</returns>
+    public string? WebhookSecret()
+    {
+        var value = _read(MercadoPagoConfigKeys.WebhookSecret)?.Trim();
+        return string.IsNullOrEmpty(value) ? null : value;
     }
 
     /// <summary>Reads the access token saved for a mode, without the spaces a pasted token often carries.</summary>
@@ -232,12 +241,13 @@ internal sealed class MercadoPagoSettingsReader
                 + $"{MercadoPagoCheckoutSettings.MaxStatementDescriptorLength} characters.");
     }
 
-    /// <summary>Reads the optional <c>binary_mode</c> switch; empty means off.</summary>
+    /// <summary>Reads an optional switch setting; empty means off.</summary>
+    /// <param name="key">The setting key.</param>
     /// <returns><see langword="true"/> when the switch is on.</returns>
     /// <exception cref="InvalidOperationException">The setting is neither <c>true</c> nor <c>false</c>.</exception>
-    private bool BinaryMode()
+    private bool Switch(string key)
     {
-        var raw = _read(MercadoPagoConfigKeys.BinaryMode)?.Trim();
+        var raw = _read(key)?.Trim();
         if (string.IsNullOrEmpty(raw))
         {
             return false;
@@ -248,8 +258,7 @@ internal sealed class MercadoPagoSettingsReader
             TrueText => true,
             FalseText => false,
             _ => throw new InvalidOperationException(
-                $"Mercado Pago: the '{MercadoPagoConfigKeys.BinaryMode}' setting must be '{TrueText}' or "
-                + $"'{FalseText}'."),
+                $"Mercado Pago: the '{key}' setting must be '{TrueText}' or '{FalseText}'."),
         };
     }
 }

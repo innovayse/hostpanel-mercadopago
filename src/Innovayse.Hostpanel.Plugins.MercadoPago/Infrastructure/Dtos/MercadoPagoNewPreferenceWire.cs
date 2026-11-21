@@ -13,6 +13,8 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Dtos;
 /// <param name="PaymentMethods">The payment methods and installments the checkout page offers, or null to leave the account defaults.</param>
 /// <param name="StatementDescriptor">The text on the payer's card statement, or null to leave the account default.</param>
 /// <param name="BinaryMode">Whether a payment is only approved or rejected, never pending, or null to leave the account default.</param>
+/// <param name="Payer">What is known of the payer, to prefill the checkout page, or null to send nothing.</param>
+/// <param name="NotificationUrl">The https address Mercado Pago sends notifications to, or null to ask for none.</param>
 internal sealed record MercadoPagoNewPreferenceWire(
     [property: JsonPropertyName("items")] IReadOnlyList<MercadoPagoItemWire> Items,
     [property: JsonPropertyName("external_reference")] string ExternalReference,
@@ -26,4 +28,8 @@ internal sealed record MercadoPagoNewPreferenceWire(
     [property: JsonPropertyName("statement_descriptor"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? StatementDescriptor,
     [property: JsonPropertyName("binary_mode"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    bool? BinaryMode);
+    bool? BinaryMode,
+    [property: JsonPropertyName("payer"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    MercadoPagoPayerWire? Payer,
+    [property: JsonPropertyName("notification_url"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? NotificationUrl);

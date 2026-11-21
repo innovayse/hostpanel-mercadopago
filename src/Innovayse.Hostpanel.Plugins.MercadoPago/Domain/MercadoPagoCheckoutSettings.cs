@@ -28,6 +28,10 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 /// <param name="BinaryMode">
 /// <see langword="true"/> when a payment may only be approved or rejected at once, never left pending.
 /// </param>
+/// <param name="ExpireAtDueDate">
+/// <see langword="true"/> when a checkout page of an invoice with a due date stops being payable at that date instead
+/// of after <paramref name="Lifetime"/>.
+/// </param>
 internal sealed record MercadoPagoCheckoutSettings(
     TimeSpan Lifetime,
     TimeSpan ExpiryGrace,
@@ -36,7 +40,8 @@ internal sealed record MercadoPagoCheckoutSettings(
     int? MaxInstallments,
     int? DefaultInstallments,
     string? StatementDescriptor,
-    bool BinaryMode)
+    bool BinaryMode,
+    bool ExpireAtDueDate)
 {
     /// <summary>The checkout lifetime in hours used until the merchant picks another: seven days.</summary>
     public const int DefaultLifetimeHours = 168;
@@ -65,4 +70,24 @@ internal sealed record MercadoPagoCheckoutSettings(
 
     /// <summary>The most characters of a statement descriptor; Mercado Pago allows sixteen.</summary>
     public const int MaxStatementDescriptorLength = 16;
+
+    /// <summary>
+    /// Works out the moment a new checkout page stops being payable: the due date of the invoice when the merchant asked
+    /// for that and the date lies after the creation moment, otherwise the creation moment plus
+    /// <see cref="Lifetime"/>. A due date further away than <see cref="MaxLifetimeHours"/> is held back to that limit,
+    /// so no page lives longer than the plugin allows; the payer can start a new one.
+    /// </summary>
+    /// <param name="createdAt">The moment the preference is created.</param>
+    /// <param name="dueAt">The due date of the invoice, or <see langword="null"/> when the host gave none.</param>
+    /// <returns>The moment the page expires; always after <paramref name="createdAt"/>.</returns>
+    public DateTimeOffset ExpiryOf(DateTimeOffset createdAt, DateTimeOffset? dueAt)
+    {
+        if (!ExpireAtDueDate || dueAt is not { } due || due <= createdAt)
+        {
+            return createdAt + Lifetime;
+        }
+
+        var latest = createdAt + TimeSpan.FromHours(MaxLifetimeHours);
+        return due < latest ? due : latest;
+    }
 }

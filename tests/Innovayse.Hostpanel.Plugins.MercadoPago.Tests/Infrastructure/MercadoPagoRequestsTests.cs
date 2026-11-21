@@ -195,4 +195,94 @@ public sealed class MercadoPagoRequestsTests
         Assert.Equal(4.05m, amount.GetDecimal());
         Assert.DoesNotContain("E", amount.GetRawText(), StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// Several invoice lines that add up to the amount become several items, each with its quantity and its exact unit
+    /// price.
+    /// </summary>
+    [Fact]
+    public void CreatePreference_WithInvoiceLines_WritesOneItemPerLine()
+    {
+        var instruction = new PaymentInstruction("INV-1", 1550, "https://panel.example/i/1", "Hosting", null)
+        {
+            Lines = [new PaymentInvoiceLine("Plan", 2, 500), new PaymentInvoiceLine("Domain", 1, 550)],
+        };
+
+        using var body = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
+
+        var items = body.RootElement.GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(2, items.Count);
+        Assert.Equal("Plan", items[0].GetProperty("title").GetString());
+        Assert.Equal(2, items[0].GetProperty("quantity").GetInt32());
+        Assert.Equal(5.00m, items[0].GetProperty("unit_price").GetDecimal());
+        Assert.Equal("Domain", items[1].GetProperty("title").GetString());
+        Assert.Equal(5.50m, items[1].GetProperty("unit_price").GetDecimal());
+    }
+
+    /// <summary>The payer is written with what is known, an identification included, and left out when nothing is.</summary>
+    [Fact]
+    public void CreatePreference_WritesThePayerOnlyWhenSomethingIsKnown()
+    {
+        var known = new PaymentInstruction(
+            "INV-1", 100, "https://panel.example/i/1", "Hosting", null, PayerEmail: "a@b.example")
+        {
+            PayerName = "Ana Silva",
+            BillingCountry = "BR",
+            ClientTaxId = "191.191.191-00",
+        };
+        var unknown = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null);
+
+        using var withPayer = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(
+                known, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
+        using var withoutPayer = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(
+                unknown, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
+
+        var payer = withPayer.RootElement.GetProperty("payer");
+        Assert.Equal(
+            new[] { "email", "name", "identification" },
+            payer.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("a@b.example", payer.GetProperty("email").GetString());
+        Assert.Equal("Ana Silva", payer.GetProperty("name").GetString());
+        Assert.Equal("CPF", payer.GetProperty("identification").GetProperty("type").GetString());
+        Assert.Equal("19119119100", payer.GetProperty("identification").GetProperty("number").GetString());
+        Assert.False(withoutPayer.RootElement.TryGetProperty("payer", out _));
+    }
+
+    /// <summary>The notification address is written when given and left out otherwise.</summary>
+    [Fact]
+    public void CreatePreference_WritesTheNotificationUrlOnlyWhenGiven()
+    {
+        var instruction = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null);
+        const string url = "https://panel.example/api/plugins/mercadopago/callback/webhook";
+
+        using var with = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout, url));
+        using var without = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(
+                instruction, Pesos, MercadoPagoSamples.Instant, MercadoPagoSamples.DefaultCheckout));
+
+        Assert.Equal(url, with.RootElement.GetProperty("notification_url").GetString());
+        Assert.False(without.RootElement.TryGetProperty("notification_url", out _));
+    }
+
+    /// <summary>With the due date switch on, the preference expires at the due date of the invoice.</summary>
+    [Fact]
+    public void CreatePreference_WithTheDueDateSwitch_ExpiresAtTheDueDate()
+    {
+        var instruction = new PaymentInstruction("INV-1", 100, "https://panel.example/i/1", "Hosting", null)
+        {
+            DueAt = MercadoPagoSamples.Instant.AddDays(2),
+        };
+        var checkout = MercadoPagoSamples.DefaultCheckout with { ExpireAtDueDate = true };
+
+        using var body = JsonDocument.Parse(
+            MercadoPagoRequests.CreatePreference(instruction, Pesos, MercadoPagoSamples.Instant, checkout));
+
+        Assert.Equal("2026-11-14T10:00:00.000+00:00", body.RootElement.GetProperty("expiration_date_to").GetString());
+    }
 }

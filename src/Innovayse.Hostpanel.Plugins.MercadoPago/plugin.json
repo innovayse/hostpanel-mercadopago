@@ -2,10 +2,16 @@
   "manifestVersion": 2,
   "id": "mercadopago",
   "name": "Mercado Pago",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "Innovayse",
   "description": "Payments through Mercado Pago Checkout Pro with cards, cash and local methods across Latin America, with refunds.",
   "type": "Payment",
+  "capabilities": ["endpoints"],
+  "api": {
+    "callbacks": [
+      { "method": "post", "path": "/webhook" }
+    ]
+  },
   "category": "Payment Gateways",
   "color": "#009EE3",
   "tags": ["payments", "checkout", "mercadopago", "latin-america", "cards"],
@@ -129,6 +135,21 @@
       "required": false,
       "default": "false",
       "description": "setting.binaryMode.help"
+    },
+    {
+      "key": "expire_at_due_date",
+      "label": "setting.expireAtDueDate",
+      "type": "boolean",
+      "required": false,
+      "default": "false",
+      "description": "setting.expireAtDueDate.help"
+    },
+    {
+      "key": "webhook_secret",
+      "label": "setting.webhookSecret",
+      "type": "secret",
+      "required": false,
+      "description": "setting.webhookSecret.help"
     }
   ],
   "locales": {
@@ -156,7 +177,11 @@
       "setting.statementDescriptor": "Statement descriptor",
       "setting.statementDescriptor.help": "The text on the payer's card statement, at most 16 characters. Empty keeps the one saved in your Mercado Pago account.",
       "setting.binaryMode": "Binary mode",
-      "setting.binaryMode.help": "When on, a payment is only approved or rejected at once and never left pending. This does not suit Pix and boleto, which stay pending until the payer pays, so a payment by them would be rejected. Off by default."
+      "setting.binaryMode.help": "When on, a payment is only approved or rejected at once and never left pending. This does not suit Pix and boleto, which stay pending until the payer pays, so a payment by them would be rejected. Off by default.",
+      "setting.expireAtDueDate": "End the checkout page at the due date",
+      "setting.expireAtDueDate.help": "When on, the checkout page of an invoice with a due date stops being payable at that date instead of after the checkout lifetime, and never later than 720 hours from now. Pix and boleto paid after the due date are then refused by the checkout. Off by default.",
+      "setting.webhookSecret": "Webhook secret",
+      "setting.webhookSecret.help": "The secret of your Mercado Pago application that signs its notifications, from Your integrations, Webhooks, Configure notification. With it saved, the plugin asks Mercado Pago to notify the panel of a payment, so it is read sooner. A notification without a valid signature is refused, and a notification never marks an invoice paid. Empty asks for no notifications. Mercado Pago sends none for payments made with test credentials."
     },
     "ru": {
       "setting.mode": "Режим",
@@ -182,7 +207,11 @@
       "setting.statementDescriptor": "Описание в выписке",
       "setting.statementDescriptor.help": "Текст в выписке по карте плательщика, не более 16 символов. Пусто: используется текст из вашего аккаунта Mercado Pago.",
       "setting.binaryMode": "Бинарный режим",
-      "setting.binaryMode.help": "Если включён, платёж только одобряется или отклоняется сразу и не остаётся в ожидании. Не подходит для Pix и boleto, которые остаются в ожидании до оплаты, поэтому платёж ими будет отклонён. По умолчанию выключен."
+      "setting.binaryMode.help": "Если включён, платёж только одобряется или отклоняется сразу и не остаётся в ожидании. Не подходит для Pix и boleto, которые остаются в ожидании до оплаты, поэтому платёж ими будет отклонён. По умолчанию выключен.",
+      "setting.expireAtDueDate": "Закрывать страницу оплаты в срок оплаты",
+      "setting.expireAtDueDate.help": "Если включено, страница оплаты счёта со сроком оплаты перестаёт принимать платежи в этот срок, а не через время жизни страницы, но не позже чем через 720 часов. Pix и boleto, оплаченные после срока, будут отклонены. По умолчанию выключено.",
+      "setting.webhookSecret": "Секрет вебхука",
+      "setting.webhookSecret.help": "Секрет вашего приложения Mercado Pago, которым подписываются уведомления: Your integrations, Webhooks, Configure notification. Если он сохранён, плагин просит Mercado Pago уведомлять панель о платежах, чтобы они читались раньше. Уведомление без верной подписи отклоняется, и уведомление никогда не отмечает счёт оплаченным. Пустое значение отключает уведомления. Для платежей с тестовыми данными Mercado Pago уведомлений не присылает."
     },
     "hy": {
       "setting.mode": "Ռեժիմ",
@@ -208,7 +237,11 @@
       "setting.statementDescriptor": "Քարտի քաղվածքի նկարագրություն",
       "setting.statementDescriptor.help": "Վճարողի քարտի քաղվածքի տեքստը՝ առավելագույնը 16 նիշ։ Դատարկի դեպքում օգտագործվում է ձեր Mercado Pago հաշվում պահվածը։",
       "setting.binaryMode": "Երկուական ռեժիմ",
-      "setting.binaryMode.help": "Միացված լինելու դեպքում վճարումը միայն անմիջապես հաստատվում կամ մերժվում է և չի մնում սպասման մեջ։ Չի համապատասխանում Pix-ին և boleto-ին, որոնք սպասման մեջ են մինչև վճարումը, ուստի դրանցով վճարումը կմերժվի։ Լռելյայն անջատված է։"
+      "setting.binaryMode.help": "Միացված լինելու դեպքում վճարումը միայն անմիջապես հաստատվում կամ մերժվում է և չի մնում սպասման մեջ։ Չի համապատասխանում Pix-ին և boleto-ին, որոնք սպասման մեջ են մինչև վճարումը, ուստի դրանցով վճարումը կմերժվի։ Լռելյայն անջատված է։",
+      "setting.expireAtDueDate": "Փակել վճարման էջը վճարման ժամկետին",
+      "setting.expireAtDueDate.help": "Միացված լինելու դեպքում վճարման ժամկետ ունեցող հաշիվ-ապրանքագրի վճարման էջը դադարում է ընդունել վճարումներ այդ ժամկետին, այլ ոչ թե էջի կյանքի տևողությունից հետո, բայց ոչ ավելի ուշ քան 720 ժամ հետո։ Ժամկետից հետո վճարված Pix-ը և boleto-ն կմերժվեն։ Լռելյայն անջատված է։",
+      "setting.webhookSecret": "Վեբհուկի գաղտնիք",
+      "setting.webhookSecret.help": "Ձեր Mercado Pago հավելվածի գաղտնիքը, որով ստորագրվում են ծանուցումները՝ Your integrations, Webhooks, Configure notification։ Պահպանված լինելու դեպքում պլագինը խնդրում է Mercado Pago-ին վճարումների մասին ծանուցել վահանակին, որպեսզի դրանք ավելի շուտ կարդացվեն։ Առանց ճիշտ ստորագրության ծանուցումը մերժվում է, և ծանուցումը երբեք հաշիվը վճարված չի նշում։ Դատարկ արժեքը անջատում է ծանուցումները։ Թեստային տվյալներով վճարումների համար Mercado Pago-ն ծանուցումներ չի ուղարկում։"
     }
   }
 }

@@ -40,6 +40,73 @@ public sealed class MercadoPagoCreatePaymentTests
     }
 
     /// <summary>
+    /// The notification address is sent only when the host gave its callback address and the webhook secret is saved,
+    /// and a payment is created either way.
+    /// </summary>
+    /// <param name="withSecret">Whether the webhook secret is saved.</param>
+    /// <param name="callbackBaseUrl">The callback address the host gave, or <see langword="null"/>.</param>
+    /// <param name="expected">The notification address expected, or <see langword="null"/> for none.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(true, "https://panel.example/cb", "https://panel.example/cb/webhook")]
+    [InlineData(true, null, null)]
+    [InlineData(true, "http://panel.example/cb", null)]
+    [InlineData(false, "https://panel.example/cb", null)]
+    public async Task CreatePaymentAsync_SendsTheNotificationUrlOnlyWithTheCallbackAddressAndTheSecret(
+        bool withSecret,
+        string? callbackBaseUrl,
+        string? expected)
+    {
+        var harness = GatewayHarness
+            .With(MercadoPagoConfigKeys.WebhookSecret, withSecret ? WebhookCalls.Secret : null)
+            .PreferenceCreated();
+
+        var session = await harness.Gateway.CreatePaymentAsync(
+            Instruction with { CallbackBaseUrl = callbackBaseUrl },
+            CancellationToken.None);
+
+        Assert.Equal(MercadoPagoSamples.CheckoutUrl, session.RedirectUrl);
+        using var body = JsonDocument.Parse(harness.Handler.Requests.Single().Body);
+        var sent = body.RootElement.TryGetProperty("notification_url", out var url) ? url.GetString() : null;
+        Assert.Equal(expected, sent);
+    }
+
+    /// <summary>
+    /// The payer details are sent to prefill the page, and none of them, the tax id included, reaches a log line or an
+    /// exception message.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_SendsThePayerAndNeverLogsIt()
+    {
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Post,
+            MercadoPagoSamples.PreferencesPath,
+            HttpStatusCode.BadRequest,
+            MercadoPagoSamples.Error());
+        var instruction = Instruction with
+        {
+            PayerEmail = "ana@payer.example",
+            PayerName = "Ana Silva",
+            BillingCountry = "BR",
+            ClientTaxId = "19119119100",
+        };
+
+        var ex = await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.CreatePaymentAsync(instruction, CancellationToken.None));
+
+        var sent = harness.Handler.Requests.Single().Body;
+        Assert.Contains("ana@payer.example", sent, StringComparison.Ordinal);
+        Assert.Contains("19119119100", sent, StringComparison.Ordinal);
+        var text = string.Join("\n", harness.Logger.Entries.Select(e => e.Message)) + ex;
+        foreach (var personal in new[] { "ana@payer.example", "Ana Silva", "19119119100" })
+        {
+            Assert.DoesNotContain(personal, text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// The preference carries one item for the exact amount as a decimal, the order number as the reference and the
     /// return address the payer comes back to.
     /// </summary>

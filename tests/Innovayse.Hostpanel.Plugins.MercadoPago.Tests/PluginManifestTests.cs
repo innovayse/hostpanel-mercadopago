@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
+using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
@@ -54,16 +55,21 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The plugin declares no capability, no route and no external origin: settlement is the host polling the status,
-    /// so there is nothing to forward and the plugin shows no page.
+    /// The manifest declares the endpoints capability and the one callback route, the payment webhook, and the gateway
+    /// implements the contract behind them. The route has no permission and does not stream, and the plugin declares no
+    /// page and no external origin.
     /// </summary>
     [Fact]
-    public void Manifest_DeclaresNoCapabilitiesRoutesOrOrigins()
+    public void Manifest_DeclaresTheEndpointsCapabilityAndTheWebhookRoute()
     {
         var manifest = Load();
 
-        Assert.Empty(manifest.Capabilities);
-        Assert.Empty(manifest.Api.Callbacks);
+        Assert.Equal(new[] { PluginCapabilities.Endpoints }, manifest.Capabilities.ToArray());
+        Assert.True(typeof(IPluginEndpoints).IsAssignableFrom(typeof(MercadoPagoPaymentGateway)));
+        var route = Assert.Single(manifest.Api.Callbacks);
+        Assert.Equal(PluginRouteMethod.Post, route.Method);
+        Assert.Equal(MercadoPagoWebhook.Route, route.Path);
+        Assert.Empty(manifest.Api.CallbackProblems());
         Assert.Empty(manifest.Api.Client);
         Assert.Empty(manifest.Api.Admin);
         Assert.Empty(manifest.ExternalOrigins);
@@ -173,6 +179,10 @@ public sealed class PluginManifestTests
         Assert.All(texts, key => Assert.False(settings[key].Required));
         Assert.Equal(PluginSettingType.Boolean, settings[MercadoPagoConfigKeys.BinaryMode].Type);
         Assert.False(settings[MercadoPagoConfigKeys.BinaryMode].Required);
+        Assert.Equal(PluginSettingType.Boolean, settings[MercadoPagoConfigKeys.ExpireAtDueDate].Type);
+        Assert.False(settings[MercadoPagoConfigKeys.ExpireAtDueDate].Required);
+        Assert.Equal(PluginSettingType.Secret, settings[MercadoPagoConfigKeys.WebhookSecret].Type);
+        Assert.False(settings[MercadoPagoConfigKeys.WebhookSecret].Required);
     }
 
     /// <summary>The gateway can cancel a payment, so the host may end an unpaid order's checkout pages.</summary>
@@ -201,6 +211,8 @@ public sealed class PluginManifestTests
             MercadoPagoConfigKeys.DefaultInstallments,
             MercadoPagoConfigKeys.StatementDescriptor,
             MercadoPagoConfigKeys.BinaryMode,
+            MercadoPagoConfigKeys.ExpireAtDueDate,
+            MercadoPagoConfigKeys.WebhookSecret,
         }.OrderBy(k => k, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(read, declared);

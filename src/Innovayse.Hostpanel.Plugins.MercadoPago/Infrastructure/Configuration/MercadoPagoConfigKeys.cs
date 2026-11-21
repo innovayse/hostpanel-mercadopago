@@ -44,4 +44,16 @@ internal static class MercadoPagoConfigKeys
     /// <c>false</c>.
     /// </summary>
     public const string BinaryMode = "binary_mode";
+
+    /// <summary>
+    /// Whether a checkout page of an invoice with a due date expires at that date, <c>true</c> or <c>false</c>; empty
+    /// means <c>false</c>.
+    /// </summary>
+    public const string ExpireAtDueDate = "expire_at_due_date";
+
+    /// <summary>
+    /// The secret of the Mercado Pago application that signs its webhook notifications; stored encrypted by the host.
+    /// Empty means the plugin asks for no notifications and refuses every one that arrives.
+    /// </summary>
+    public const string WebhookSecret = "webhook_secret";
 }

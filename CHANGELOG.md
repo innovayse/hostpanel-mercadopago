@@ -6,6 +6,22 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-11-21
+
+### Added
+
+- A refund reads the payment the host recorded as paid by its transaction id (`GET /v1/payments/{id}`) instead of searching the payments of the order, so there is no doubt about which payment is refunded. A refund without a transaction id, for a payment recorded before the host kept it, still uses the search.
+- The payer details the host knows are sent to prefill the checkout page: the email, the name as one text and, for a Brazilian payer, the CPF. The phone and the tax ids of other countries are not sent, because their shape for the preference is not confirmed. None of it is logged.
+- The invoice lines of the host become the items of the preference when every line has a whole quantity of at least one and a positive price, there are at most 20 of them, and they add up exactly to the invoice total. Otherwise one item for the whole invoice is sent, as before, so the payer is never charged a different total.
+- Setting `expire_at_due_date`. When on, the checkout page of an invoice with a due date stops being payable at that date instead of after the checkout lifetime, and never later than 720 hours from now. It is off by default.
+- A signed payment webhook. The manifest declares the `endpoints` capability and the callback route `POST /webhook`, and the new secret setting `webhook_secret` holds the secret of the Mercado Pago application. When the host gives its callback address and the secret is saved, the preference asks Mercado Pago for notifications (`notification_url`). A notification without a valid signature is refused with 403, and a valid one only asks the host to read the order again; the status read stays the only thing that marks an order paid. Without the callback address or the secret nothing changes and no payment is refused.
+- English, Russian and Armenian texts for the new settings.
+- README: the webhook, the new settings, what is sent about the payer, and the new assumptions to verify with a test account.
+
+### Removed
+
+- The refund overload without a refund id and the random idempotency key it used. The host has called the overload with the refund id since `Hostpanel.Sdk` 3.10.0, and the plugin already requires a host that ships 3.11.0.
+
 ## [1.2.0] - 2026-11-21
 
 ### Changed
