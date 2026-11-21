@@ -18,7 +18,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Infrastructure;
 public sealed class MercadoPagoApiClientTests
 {
     /// <summary>The currency the refund calls are made in.</summary>
-    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032", 2);
+    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032");
 
     /// <summary>Builds a client against a fake Mercado Pago.</summary>
     /// <param name="handler">The fake Mercado Pago.</param>

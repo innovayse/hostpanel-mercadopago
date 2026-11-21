@@ -9,10 +9,10 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Domain;
 public sealed class MercadoPagoAmountsTests
 {
     /// <summary>A currency with two decimals.</summary>
-    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032", 2);
+    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032");
 
     /// <summary>A currency with no decimals.</summary>
-    private static readonly MercadoPagoCurrency WholePesos = new("CLP", "152", 0);
+    private static readonly MercadoPagoCurrency WholePesos = new("CLP", "152");
 
     /// <summary>Parses a decimal the way the tests write it.</summary>
     /// <param name="text">The decimal text.</param>
@@ -33,6 +33,28 @@ public sealed class MercadoPagoAmountsTests
     public void ToDecimal_MovesThePointByTheExponent(long minor, string expected)
     {
         Assert.Equal(Decimal(expected), MercadoPagoAmounts.ToDecimal(minor, Pesos));
+    }
+
+    /// <summary>
+    /// Every currency the plugin offers moves the point by the decimals of its ISO 4217 minor unit, which the SDK
+    /// knows, so one minor unit is a hundredth of the main unit, or the whole unit for a currency with no decimals.
+    /// </summary>
+    /// <param name="alpha">The currency code.</param>
+    /// <param name="expected">The expected decimal text of one minor unit.</param>
+    [Theory]
+    [InlineData("ARS", "0.01")]
+    [InlineData("BRL", "0.01")]
+    [InlineData("CLP", "1")]
+    [InlineData("COP", "0.01")]
+    [InlineData("MXN", "0.01")]
+    [InlineData("PEN", "0.01")]
+    [InlineData("UYU", "0.01")]
+    public void ToDecimal_WithEveryOfferedCurrency_UsesItsMinorUnit(string alpha, string expected)
+    {
+        var currency = MercadoPagoCurrencies.FromSetting(alpha) ?? throw new InvalidOperationException(alpha);
+
+        Assert.Equal(Decimal(expected), MercadoPagoAmounts.ToDecimal(1, currency));
+        Assert.Equal(1L, MercadoPagoAmounts.ToMinor(Decimal(expected), currency));
     }
 
     /// <summary>A currency with no decimals keeps the amount as it is.</summary>

@@ -11,7 +11,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Infrastructure;
 public sealed class MercadoPagoRequestsTests
 {
     /// <summary>A currency with two decimals.</summary>
-    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032", 2);
+    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032");
 
     /// <summary>An amount in minor units is written as the exact decimal of the main unit in the preference.</summary>
     /// <param name="minor">The amount in minor units.</param>

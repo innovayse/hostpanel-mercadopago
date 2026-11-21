@@ -6,7 +6,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Domain;
 public sealed class MercadoPagoRefundTests
 {
     /// <summary>The currency of the sample refunds.</summary>
-    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032", 2);
+    private static readonly MercadoPagoCurrency Pesos = new("ARS", "032");
 
     /// <summary>Builds a refund from a status word and an amount.</summary>
     /// <param name="status">The status word.</param>
