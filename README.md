@@ -421,13 +421,13 @@ against canned answers. Confirm it with a test user before going live:
 
 ## Brand assets
 
-The Mercado Pago name and logo belong to Mercado Pago. The logo in
-`src/Innovayse.Hostpanel.Plugins.MercadoPago/assets/icon.svg` and in the images under `design/` and `screenshots/` is
-Mercado Pago's own logo as published on its official logo page, with its shapes and colours unchanged (the icon only
-gains a `role` and a `title`), used only to identify the integration. Source: the download of that page,
+The Mercado Pago name and logo belong to Mercado Pago. The icon in
+`src/Innovayse.Hostpanel.Plugins.MercadoPago/assets/icon.svg` is the square app icon that the Mercado Pago website
+serves, unchanged, used only to identify the integration. The logo in the images under `design/` and `screenshots/` is
+Mercado Pago's own logo as published on its official logo page, with its shapes and colours unchanged. Source: the
+download of that page,
 `https://http2.mlstatic.com/storage/pog-cm-admin/calm-assets/Logos%20Mercado%20Pago%202025--fb6f16c9.zip`, linked from
-`https://www.mercadopago.com.ar/mp/logo-oficial`. The icon is
-`Uso digital - RGB/SVGs/MP_RGB_HANDSHAKE_color_vertical.svg` and the images use
+`https://www.mercadopago.com.ar/mp/logo-oficial`; the images use
 `Uso digital - RGB/SVGs/MP_RGB_HANDSHAKE_color_horizontal.svg`. This plugin is made and published by Innovayse.
 
 ## Security

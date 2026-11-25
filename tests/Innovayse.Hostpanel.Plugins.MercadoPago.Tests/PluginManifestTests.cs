@@ -19,9 +19,10 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests;
 public sealed class PluginManifestTests
 {
     /// <summary>
-    /// The SHA-256 of the official logo shapes, each as <c>class|path data</c>, joined by a line feed, in file order.
+    /// The SHA-256 of the shapes of the official app icon, each as <c>class|path data</c>, joined by a line feed, in
+    /// file order.
     /// </summary>
-    private const string OfficialLogoShapesDigest = "edd4fc5954e54c5de8fff2e0cb88e631b94abb26c90650bd340087f45da5589e";
+    private const string OfficialLogoShapesDigest = "a551d02a28731ee65a3f0d683b0ef262baf225211c7e6f6a8aa295aa4a3de8cc";
 
     /// <summary>
     /// Reads the manifest the way the SDK types describe it: camelCase names, enum names in any case.
@@ -293,12 +294,12 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The icon is Mercado Pago's official logo: the class and the path data of every shape hash to the value taken
-    /// from the logo file Mercado Pago publishes (the digital use, RGB, vertical colour logo at the source named in the
-    /// readme), so an edit or a redraw fails here.
+    /// The icon is Mercado Pago's official square app icon: the class and the path data of every shape hash to the
+    /// value taken from the icon file Mercado Pago publishes (the source is named in the readme), so an edit or a
+    /// redraw fails here.
     /// </summary>
     [Fact]
-    public void Manifest_IconUsesTheOfficialLogoShapes()
+    public void Manifest_IconUsesTheOfficialAppIconShapes()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "assets", "icon.svg");
         var shapes = XDocument.Load(path).Descendants()
@@ -309,13 +310,14 @@ public sealed class PluginManifestTests
         var bytes = Encoding.UTF8.GetBytes(string.Join("\n", shapes));
         var digest = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-        Assert.Equal(16, shapes.Count);
+        Assert.Equal(5, shapes.Count);
         Assert.Equal(OfficialLogoShapesDigest, digest);
     }
 
     /// <summary>
     /// The manifest names an icon inside the package, a hex colour for the fallback block, and the icon file ships and
-    /// is a plain SVG: an <c>svg</c> root, no script, no event handler and no reference outside the document.
+    /// is a plain, square SVG: an <c>svg</c> root with a square view box, no script, no event handler and no reference
+    /// outside the document.
     /// </summary>
     [Fact]
     public void Manifest_IconIsAPlainSvgInsideThePackage()
@@ -333,8 +335,7 @@ public sealed class PluginManifestTests
         var root = XDocument.Load(path).Root!;
         Assert.Equal("svg", root.Name.LocalName);
         Assert.Equal("http://www.w3.org/2000/svg", root.Name.NamespaceName);
-        Assert.Equal("img", (string?)root.Attribute("role"));
-        Assert.Equal("Mercado Pago", root.Elements().Single(e => e.Name.LocalName == "title").Value);
+        Assert.Equal("0 0 64 64", (string?)root.Attribute("viewBox"));
 
         string[] forbidden = ["script", "foreignObject", "iframe", "object", "embed", "image", "a", "animate", "set"];
         foreach (var element in root.DescendantsAndSelf())
