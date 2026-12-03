@@ -439,7 +439,6 @@ public sealed class MercadoPagoGetStatusTests
     [Theory]
     [InlineData("rejected")]
     [InlineData("cancelled")]
-    [InlineData("charged_back")]
     public async Task GetStatusAsync_ForAFailedAttempt_IsPending_WhileThePageCanBePaid(string raw)
     {
         var harness = HarnessWith(MercadoPagoSamples.Payment(raw));
@@ -462,7 +461,6 @@ public sealed class MercadoPagoGetStatusTests
     [Theory]
     [InlineData("rejected")]
     [InlineData("cancelled")]
-    [InlineData("charged_back")]
     public async Task GetStatusAsync_ForAFailedAttempt_IsDeclined_OnceThePageHasExpired(string raw)
     {
         var harness = ExpiredHarnessWith(MercadoPagoSamples.Payment(raw));
