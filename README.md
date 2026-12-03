@@ -11,7 +11,7 @@ refunds it on request. It is an external plugin: a separate .NET class library t
 `Hostpanel.Sdk` package.
 
 - Plugin id: `mercadopago`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.19.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
 
@@ -119,6 +119,20 @@ a finished attempt. The status word handed to the host as its raw status is kept
 
 - A payment that is approved but does not check out, or two approved payments, keep the order pending and write a
   warning.
+- A payment of the order that Mercado Pago reports as `charged_back` (the issuer took the money back), and no payment that
+  took money, is `Reversed`, whatever the checkout page's expiry: the host reopens the invoice only after this read, once
+  per payment. The payment must check out like a paid one (the order's own, of the mode, a known currency, an exact
+  amount), so a charge-back of another order reverses nothing. A new approved payment of the same order makes it `Paid`
+  again.
+- When the newest payment of the order was `rejected`, its `status_detail` is mapped to the host's fixed list of failure
+  reasons (`FailureReason`) so the payer is told why in their own language: `cc_rejected_insufficient_amount` to
+  insufficient funds, the `cc_rejected_bad_filled_*` details to invalid payment details, `cc_rejected_3ds_mandatory` to
+  authentication failed, `cc_rejected_card_disabled` to payment method blocked, `cc_rejected_invalid_installments` to
+  payment method not supported, `cc_rejected_high_risk` and `cc_rejected_blacklist` to fraud suspected,
+  `cc_rejected_max_attempts` to limit exceeded, `cc_rejected_card_error` to processing error, every other
+  `cc_rejected_*` to declined. No detail, or one that is not a card refusal, gives no reason. The order stays pending
+  while the page can still be paid; the reason is kept when it is declined after the page expired. No Mercado Pago text
+  reaches the payer, and the detail is never logged.
 - A payment refunded in full is `Declined`, as the host's contract says of a refunded payment. It no longer holds the
   money. When several payments of the order were all refunded in full, none of them is the one to answer for, so the
   order stays pending until every checkout page has expired (see below) and is then `Declined`.
@@ -189,7 +203,12 @@ until it expires or the host cancels it; set `checkout_lifetime_hours` to the lo
 
 ## Refunds
 
-The host calls `RefundAsync(RefundInstruction)`:
+The host (0.12.0 and later) calls `StartRefundAsync(RefundInstruction)`, and `GetRefundStateAsync` until the refund is
+settled; `RefundAsync(RefundInstruction)` starts the same refund and answers its reference. A refund Mercado Pago approved
+is `Completed`; one that is `in_process` is `Pending`, the host keeps its amount reserved and asks again; a listed refund
+that ends `rejected` or `cancelled` is `Failed`. `GetRefundStateAsync` finds the refund by its reference among the refunds
+of the payment (`GET /v1/payments/{id}/refunds`) and throws when it is not listed or its status is not known. The steps
+of starting a refund are:
 
 1. A `RefundId` that is empty, longer than 64 characters or holds anything but visible ASCII (a space, a line break, a
    control character, a non ASCII letter) is refused before any call, because the id is what makes a retry safe.
@@ -405,16 +424,22 @@ against canned answers. Confirm it with a test user before going live:
 
 ## Not implemented
 
-- Saved cards through Customers and Cards (`POST /v1/customers`, `POST /v1/customers/{id}/cards`) and a charge with
-  `POST /v1/payments`. The card token comes from the browser, so it needs the embedded token mode in the host portal,
-  which is an SDK and host change that has to be checked first, and a test account.
+- Saved cards through Customers and Cards (`POST /v1/customers`, `POST /v1/customers/{id}/cards`) and a later charge with
+  `POST /v1/payments`. Mercado Pago's documentation says the payer has to enter the card security code again for every
+  payment with a saved card ("Mercado Pago does not store this data"), so the host could not renew an invoice without the
+  payer, which is the only reason to save a card. Renewals without the payer are Mercado Pago's Subscriptions
+  (`preapproval`), a different API and a different host contract. The plugin therefore does not implement
+  `IStoredCredentialPlugin`.
 - The payer's phone, and every tax id other than a Brazilian CPF (a CNPJ, DNI, CUIT, RUT, RFC and so on). Mercado Pago
   takes the phone as an area code and a number, which the host's single phone text does not give, and the type of a tax
   id depends on the country and is not confirmed for the preference, so nothing is guessed. Pix and boleto prefill
   benefits from them.
 - A payment settled by a notification: the webhook only asks the host to read the order, and the status read stays the
-  one thing that decides an order is paid.
-- More than one currency per plugin, a method choice per invoice such as Pix or boleto, and a method specific expiry.
+  one thing that decides an order is paid. This is the host's rule for every plugin, not a gap.
+- More than one currency per plugin. A Mercado Pago seller account belongs to one country (`site_id`) and is paid in that
+  country's currency, so a second currency would need a second account; one plugin instance holds one account. The host
+  offers Mercado Pago only for invoices in the configured currency. A method choice per invoice such as Pix or boleto and
+  a method specific expiry are not carried by `PaymentInstruction`; use the excluded payment types and methods settings.
 - Marketplace fees and OAuth based accounts: only needed if resellers need split payments.
 - One token setting instead of two plus the mode, and a base on the account read alone: see "Why there are two tokens and a
   mode". It waits for a test account.

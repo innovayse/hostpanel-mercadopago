@@ -37,8 +37,23 @@ internal static class MercadoPagoPaymentStatusMapper
         var tookMoney = payments.Where(MercadoPagoSettlement.TookMoney).ToList();
         if (tookMoney.Count == 0)
         {
+            // Mercado Pago itself says the issuer took the money back. The order is not closed for good: the host
+            // reopens the invoice, so an expired checkout page must not turn this answer into a plain decline.
+            if (payments
+                    .Select(p => MercadoPagoSettlement.TryCreateReversed(p, requestedId, mode))
+                    .OfType<MercadoPagoSettlement>()
+                    .FirstOrDefault() is { } reversed)
+            {
+                return new MercadoPagoStatusReading(
+                    new GatewayPaymentStatus(GatewayPaymentState.Reversed, null, reversed.RawStatus),
+                    null,
+                    false,
+                    false);
+            }
+
+            var latest = payments.FirstOrDefault();
             return new MercadoPagoStatusReading(
-                Pending(payments.FirstOrDefault()?.Status),
+                WithReason(Pending(latest?.Status), latest),
                 null,
                 false,
                 payments.All(p => p.IsClosed()));
@@ -90,6 +105,20 @@ internal static class MercadoPagoPaymentStatusMapper
     public static GatewayPaymentStatus Declined(string? rawStatus)
     {
         return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, rawStatus);
+    }
+
+    /// <summary>
+    /// Adds to a status the reason Mercado Pago gave for rejecting the latest attempt, so the host can tell the payer
+    /// why in their own language. Only a rejected payment has one; any other latest payment leaves the status as it is.
+    /// </summary>
+    /// <param name="status">The status to add the reason to.</param>
+    /// <param name="latest">The newest payment of the order, or <see langword="null"/> when there is none.</param>
+    /// <returns>The status, with the reason when there is one.</returns>
+    public static GatewayPaymentStatus WithReason(GatewayPaymentStatus status, MercadoPagoPayment? latest)
+    {
+        return latest is { State: MercadoPagoPaymentStatus.Rejected }
+            ? status with { FailureReason = MercadoPagoFailureReasons.Of(latest.StatusDetail) }
+            : status;
     }
 
     /// <summary>

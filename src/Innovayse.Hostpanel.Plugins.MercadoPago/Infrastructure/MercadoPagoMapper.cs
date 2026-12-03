@@ -25,7 +25,8 @@ internal static class MercadoPagoMapper
             wire.CurrencyId,
             MercadoPagoJson.ReadDecimal(wire.TransactionAmount),
             MercadoPagoJson.ReadDecimal(wire.TransactionAmountRefunded),
-            wire.LiveMode);
+            wire.LiveMode,
+            MercadoPagoText.AsIdentifier(wire.StatusDetail));
     }
 
     /// <summary>Converts the wire preference into the plugin's own preference.</summary>

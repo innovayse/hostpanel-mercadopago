@@ -164,4 +164,23 @@ public sealed class MercadoPagoSettlementTests
         Assert.False(MercadoPagoSettlement.TookMoney(Payment(status: "APPROVED")));
         Assert.False(MercadoPagoSettlement.TookMoney(Payment(status: null)));
     }
+
+    /// <summary>A charged back payment of the order is a reversal proof, and an approved one is not.</summary>
+    [Fact]
+    public void TryCreateReversed_ForAChargedBackPaymentOfTheOrder_BuildsTheProof()
+    {
+        var proof = MercadoPagoSettlement.TryCreateReversed(Payment("charged_back"), Reference, MercadoPagoMode.Test);
+
+        Assert.NotNull(proof);
+        Assert.Equal("charged_back", proof.RawStatus);
+        Assert.Null(MercadoPagoSettlement.TryCreateReversed(Payment(), Reference, MercadoPagoMode.Test));
+    }
+
+    /// <summary>A charge-back of another order or of the other mode is no proof.</summary>
+    [Fact]
+    public void TryCreateReversed_ForAnotherOrderOrMode_IsNull()
+    {
+        Assert.Null(MercadoPagoSettlement.TryCreateReversed(Payment("charged_back", reference: "X"), Reference, MercadoPagoMode.Test));
+        Assert.Null(MercadoPagoSettlement.TryCreateReversed(Payment("charged_back"), Reference, MercadoPagoMode.Live));
+    }
 }

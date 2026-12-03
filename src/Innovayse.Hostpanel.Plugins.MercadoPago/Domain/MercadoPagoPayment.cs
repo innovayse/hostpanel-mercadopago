@@ -23,6 +23,11 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 /// <see langword="true"/> for a payment of production credentials, <see langword="false"/> for a test one,
 /// <see langword="null"/> when Mercado Pago did not say.
 /// </param>
+/// <param name="StatusDetail">
+/// The documented reason behind the status (for example <c>cc_rejected_insufficient_amount</c>) when it is a short
+/// identifier (see <see cref="MercadoPagoText.AsIdentifier"/>), otherwise <see langword="null"/>. It is read only to
+/// tell the host why a payment was refused (see <see cref="MercadoPagoFailureReasons"/>) and is never logged.
+/// </param>
 internal sealed record MercadoPagoPayment(
     string? Id,
     string? Status,
@@ -31,7 +36,8 @@ internal sealed record MercadoPagoPayment(
     string? CurrencyCode,
     decimal? Amount,
     decimal? RefundedAmount,
-    bool? LiveMode)
+    bool? LiveMode,
+    string? StatusDetail = null)
 {
     /// <summary>
     /// Tells whether the payer can no longer pay through this attempt: it was rejected, cancelled or charged back. Any

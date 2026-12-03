@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Configuration;
@@ -680,5 +681,92 @@ public sealed class MercadoPagoRefundTests
 
         Assert.Equal(EarlierRefundId, reference);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>An approved refund is completed, with the reference of Mercado Pago's refund.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task StartRefundAsync_ForAnApprovedRefund_IsCompleted()
+    {
+        var harness = HarnessWith();
+
+        var result = await harness.Gateway.StartRefundAsync(First, CancellationToken.None);
+
+        Assert.Equal(PaymentRefundState.Completed, result.State);
+        Assert.Equal(MercadoPagoSamples.RefundId, result.GatewayReference);
+    }
+
+    /// <summary>A refund that Mercado Pago is still processing is pending, not failed and not done.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task StartRefundAsync_ForARefundBeingProcessed_IsPending()
+    {
+        var harness = HarnessWithoutRefundEndpoint().RefundCreated("in_process");
+
+        var result = await harness.Gateway.StartRefundAsync(First, CancellationToken.None);
+
+        Assert.Equal(PaymentRefundState.Pending, result.State);
+        Assert.Equal(MercadoPagoSamples.RefundId, result.GatewayReference);
+    }
+
+    /// <summary>A retry whose refund happened earlier answers the earlier refund with its own state.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task StartRefundAsync_WhenTheRefundHappenedEarlier_AnswersTheStateOfTheEarlierRefund()
+    {
+        var harness = HarnessWithoutRefundEndpoint(MercadoPagoSamples.Payment(refunded: "4.00"))
+            .RefundsListed(MercadoPagoSamples.RefundEntry(EarlierRefundId, "in_process"));
+
+        var result = await harness.Gateway.StartRefundAsync(First, CancellationToken.None);
+
+        Assert.Equal(PaymentRefundState.Pending, result.State);
+        Assert.Equal(EarlierRefundId, result.GatewayReference);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>
+    /// A started refund is read again by its reference, and each documented status word maps to one state.
+    /// </summary>
+    /// <param name="status">The status word of the refund.</param>
+    /// <param name="expected">The expected state name.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("approved", "Completed")]
+    [InlineData("in_process", "Pending")]
+    [InlineData("rejected", "Failed")]
+    [InlineData("cancelled", "Failed")]
+    public async Task GetRefundStateAsync_MapsTheStatusOfTheListedRefund(string status, string expected)
+    {
+        var harness = HarnessWithoutRefundEndpoint()
+            .RefundsListed(
+                MercadoPagoSamples.RefundEntry(EarlierRefundId),
+                MercadoPagoSamples.RefundEntry(MercadoPagoSamples.RefundId, status));
+
+        var result = await harness.Gateway.GetRefundStateAsync(
+            First,
+            MercadoPagoSamples.RefundId,
+            CancellationToken.None);
+
+        Assert.Equal(expected, result.State.ToString());
+        Assert.Equal(MercadoPagoSamples.RefundId, result.GatewayReference);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, MercadoPagoSamples.RefundsPath));
+    }
+
+    /// <summary>A reference Mercado Pago does not list, or a status this plugin does not know, throws.</summary>
+    /// <param name="listedStatus">The status word of the listed refund, or null for an unlisted reference.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(null)]
+    [InlineData("something_new")]
+    public async Task GetRefundStateAsync_WhenTheStateIsUnknown_Throws(string? listedStatus)
+    {
+        var harness = HarnessWithoutRefundEndpoint()
+            .RefundsListed(
+                listedStatus is null
+                    ? MercadoPagoSamples.RefundEntry(EarlierRefundId)
+                    : MercadoPagoSamples.RefundEntry(MercadoPagoSamples.RefundId, listedStatus));
+
+        await Assert.ThrowsAsync<MercadoPagoApiException>(
+            () => harness.Gateway.GetRefundStateAsync(First, MercadoPagoSamples.RefundId, CancellationToken.None));
     }
 }

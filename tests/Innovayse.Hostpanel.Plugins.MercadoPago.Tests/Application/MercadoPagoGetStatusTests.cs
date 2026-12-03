@@ -439,7 +439,6 @@ public sealed class MercadoPagoGetStatusTests
     [Theory]
     [InlineData("rejected")]
     [InlineData("cancelled")]
-    [InlineData("charged_back")]
     public async Task GetStatusAsync_ForAFailedAttempt_IsPending_WhileThePageCanBePaid(string raw)
     {
         var harness = HarnessWith(MercadoPagoSamples.Payment(raw));
@@ -462,7 +461,6 @@ public sealed class MercadoPagoGetStatusTests
     [Theory]
     [InlineData("rejected")]
     [InlineData("cancelled")]
-    [InlineData("charged_back")]
     public async Task GetStatusAsync_ForAFailedAttempt_IsDeclined_OnceThePageHasExpired(string raw)
     {
         var harness = ExpiredHarnessWith(MercadoPagoSamples.Payment(raw));
@@ -478,8 +476,8 @@ public sealed class MercadoPagoGetStatusTests
     }
 
     /// <summary>
-    /// A payment approved on one poll and charged back on the next is no longer paid: the second poll reads the payment
-    /// as a failed attempt, pending while the page is payable and declined after it expired.
+    /// A payment approved on one poll and charged back on the next is reversed, even when the checkout page has
+    /// expired: Mercado Pago itself says the money was taken back, and the host reopens the invoice only on this answer.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -494,8 +492,72 @@ public sealed class MercadoPagoGetStatusTests
         var second = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
 
         Assert.Equal(GatewayPaymentState.Paid, first.State);
-        Assert.Equal(GatewayPaymentState.Declined, second.State);
+        Assert.Equal(GatewayPaymentState.Reversed, second.State);
         Assert.Equal("charged_back", second.RawStatus);
+        Assert.Null(second.TransactionId);
+    }
+
+    /// <summary>
+    /// A charge-back that does not check out as the order's own payment (another reference) reverses nothing: it stays
+    /// a closed attempt, so an expired page declines the order as before.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ForAChargeBackOfAnotherOrder_IsNotReversed()
+    {
+        var harness = new GatewayHarness()
+            .Payments(MercadoPagoSamples.Payment("charged_back", reference: "INV-OTHER"))
+            .Preferences(MercadoPagoSamples.PreferenceEntry(MercadoPagoSamples.PastExpiry));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Declined, status.State);
+    }
+
+    /// <summary>
+    /// A rejected latest attempt hands the host the reason in the host's fixed list, and the order stays pending while
+    /// the checkout page can still be paid.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ForARejectedAttempt_CarriesTheFailureReason()
+    {
+        var harness = HarnessWith(
+            MercadoPagoSamples.Payment("rejected", statusDetail: "cc_rejected_insufficient_amount"));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+        Assert.Equal(PaymentFailureReason.InsufficientFunds, status.FailureReason);
+    }
+
+    /// <summary>
+    /// The reason survives the decline that follows the end of the checkout page, so the payer is told why.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ForARejectedAttemptOfAnExpiredPage_IsDeclinedWithTheReason()
+    {
+        var harness = new GatewayHarness()
+            .Payments(MercadoPagoSamples.Payment("rejected", statusDetail: "cc_rejected_high_risk"))
+            .Preferences(MercadoPagoSamples.PreferenceEntry(MercadoPagoSamples.PastExpiry));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Equal(GatewayPaymentState.Declined, status.State);
+        Assert.Equal(PaymentFailureReason.FraudSuspected, status.FailureReason);
+    }
+
+    /// <summary>A pending payment carries no reason: nothing was refused.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_ForAPendingPayment_CarriesNoFailureReason()
+    {
+        var harness = HarnessWith(MercadoPagoSamples.Payment("pending", statusDetail: "pending_waiting_payment"));
+
+        var status = await harness.Gateway.GetStatusAsync(MercadoPagoSamples.OrderReference, CancellationToken.None);
+
+        Assert.Null(status.FailureReason);
     }
 
     /// <summary>An order nobody has paid yet, whose page can still be paid, is pending, not declined.</summary>

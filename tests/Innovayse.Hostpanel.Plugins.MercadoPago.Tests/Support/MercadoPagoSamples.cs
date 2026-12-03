@@ -134,6 +134,7 @@ internal static class MercadoPagoSamples
     /// <param name="refunded">The refunded total, as a JSON value.</param>
     /// <param name="liveMode">The live mode flag, as a JSON value.</param>
     /// <param name="id">The payment id, as a JSON value.</param>
+    /// <param name="statusDetail">The <c>status_detail</c> text.</param>
     /// <returns>The JSON object.</returns>
     public static string Payment(
         string status = "approved",
@@ -142,10 +143,11 @@ internal static class MercadoPagoSamples
         string amount = "10.50",
         string refunded = "0",
         string liveMode = "false",
-        string id = PaymentId)
+        string id = PaymentId,
+        string statusDetail = "accredited")
     {
         return $$"""
-            {"id":{{id}},"status":"{{status}}","external_reference":"{{reference}}","currency_id":"{{currency}}",
+            {"id":{{id}},"status":"{{status}}","status_detail":"{{statusDetail}}","external_reference":"{{reference}}","currency_id":"{{currency}}",
             "transaction_amount":{{amount}},"transaction_amount_refunded":{{refunded}},"live_mode":{{liveMode}}}
             """;
     }
