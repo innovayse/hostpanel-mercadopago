@@ -28,7 +28,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Application;
 /// through the <c>integration:mercadopago:*</c> settings, which <see cref="MercadoPagoSettingsReader"/> reads and
 /// checks.
 /// </summary>
-public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCancelPlugin, IPluginEndpoints
+public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCancelPlugin, IPaymentRefundStatePlugin, IPluginEndpoints
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "mercadopago";
@@ -168,7 +168,10 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
                 "Mercado Pago order {OrderReference} is declined: every checkout page expired and no payment is left "
                 + "that could still end in money",
                 gatewayOrderId);
-            return MercadoPagoPaymentStatusMapper.Declined(reading.Status.RawStatus);
+            return MercadoPagoPaymentStatusMapper.Declined(reading.Status.RawStatus) with
+            {
+                FailureReason = reading.Status.FailureReason,
+            };
         }
 
         return reading.Status;
@@ -281,7 +284,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
     /// Mercado Pago refused a call or could not be reached, the refund did not happen, or the earlier refund cannot be
     /// identified among the refunds of the payment.
     /// </exception>
-    public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
+    public async Task<PaymentRefundResult> StartRefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instruction);
         ArgumentException.ThrowIfNullOrWhiteSpace(instruction.GatewayOrderId);
@@ -308,7 +311,8 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
                 refundedMinor,
                 instruction.AlreadyRefundedMinor,
                 instruction.AmountMinor);
-            return await EarlierRefundIdAsync(client, settlement, instruction.RefundId, instruction.AmountMinor, ct);
+            var earlier = await EarlierRefundAsync(client, settlement, instruction.RefundId, instruction.AmountMinor, ct);
+            return ResultOf(earlier);
         }
 
         var key = MercadoPagoRequestIds.ForRefund(settlement.PaymentId, instruction.RefundId, instruction.AmountMinor);
@@ -327,7 +331,74 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
             throw new MercadoPagoApiException(MercadoPagoOperations.CreateRefund, MercadoPagoFailureKind.RefundNotDone);
         }
 
-        return refund.Id;
+        return ResultOf(refund);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The host of 0.12.0 and later calls <see cref="StartRefundAsync"/> instead; this overload starts the same refund
+    /// and answers its reference, accepted whether it is approved or still being processed.
+    /// </remarks>
+    /// <exception cref="ArgumentException">See <see cref="StartRefundAsync"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">See <see cref="StartRefundAsync"/>.</exception>
+    /// <exception cref="InvalidOperationException">See <see cref="StartRefundAsync"/>.</exception>
+    /// <exception cref="MercadoPagoApiException">See <see cref="StartRefundAsync"/>.</exception>
+    public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
+    {
+        return (await StartRefundAsync(instruction, ct)).GatewayReference;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The refund of the host's <see cref="RefundInstruction.RefundId"/> is found among the refunds of its payment by the
+    /// reference <see cref="StartRefundAsync"/> answered, and its status word is read again: <c>approved</c> is
+    /// completed, <c>in_process</c> is pending, <c>rejected</c> and <c>cancelled</c> are failed. A refund that is not
+    /// listed, or has a status this plugin does not know, throws, so the host asks again later instead of guessing.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The order id or the gateway reference is blank.</exception>
+    /// <exception cref="InvalidOperationException">The order is not proven paid.</exception>
+    /// <exception cref="MercadoPagoApiException">
+    /// Mercado Pago refused a call or could not be reached, or the refund is not listed or has no status that is known.
+    /// </exception>
+    public async Task<PaymentRefundResult> GetRefundStateAsync(
+        RefundInstruction instruction,
+        string gatewayReference,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(instruction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(instruction.GatewayOrderId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(gatewayReference);
+
+        var mode = _settings.Mode();
+        var client = CreateClient(mode);
+        var settlement = await ReadSettlementAsync(client, mode, instruction, ct);
+        var refunds = await client.FindRefundsAsync(settlement.PaymentId, ct);
+        var refund = refunds.FirstOrDefault(r => string.Equals(r.Id, gatewayReference, StringComparison.Ordinal))
+            ?? throw new MercadoPagoApiException(
+                MercadoPagoOperations.ListRefunds,
+                MercadoPagoFailureKind.RefundUnidentified);
+
+        return refund.State switch
+        {
+            MercadoPagoRefundStatus.Approved => PaymentRefundResult.Completed(gatewayReference),
+            MercadoPagoRefundStatus.InProcess => PaymentRefundResult.Pending(gatewayReference),
+            MercadoPagoRefundStatus.Rejected or MercadoPagoRefundStatus.Cancelled =>
+                PaymentRefundResult.Failed(gatewayReference),
+            _ => throw new MercadoPagoApiException(
+                MercadoPagoOperations.ListRefunds,
+                MercadoPagoFailureKind.UnexpectedAnswer),
+        };
+    }
+
+    /// <summary>Turns a refund Mercado Pago accepted into the result the host reads.</summary>
+    /// <param name="refund">An accepted refund with an id.</param>
+    /// <returns>Completed for an approved refund, pending for one that is still being processed.</returns>
+    private static PaymentRefundResult ResultOf(MercadoPagoRefund refund)
+    {
+        var id = refund.Id ?? throw new InvalidOperationException("An accepted refund always has an id.");
+        return refund.State == MercadoPagoRefundStatus.Approved
+            ? PaymentRefundResult.Completed(id)
+            : PaymentRefundResult.Pending(id);
     }
 
     /// <summary>
@@ -381,7 +452,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
     }
 
     /// <summary>
-    /// Finds the id of the refund that already happened, among the refunds of the payment: the one accepted refund
+    /// Finds the refund that already happened, among the refunds of the payment: the one accepted refund
     /// whose amount is exactly the asked one. Anything else is a guess, so none or several throw.
     /// </summary>
     /// <param name="client">The Mercado Pago client.</param>
@@ -389,11 +460,11 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
     /// <param name="hostRefundId">The host's refund id, for the warning only.</param>
     /// <param name="amountMinor">The asked amount in minor units.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>The Mercado Pago refund id.</returns>
+    /// <returns>The earlier refund, which has an id.</returns>
     /// <exception cref="MercadoPagoApiException">
     /// Mercado Pago could not be asked, or does not list exactly one accepted refund of the amount.
     /// </exception>
-    private async Task<string> EarlierRefundIdAsync(
+    private async Task<MercadoPagoRefund> EarlierRefundAsync(
         IMercadoPagoApi client,
         MercadoPagoSettlement settlement,
         string hostRefundId,
@@ -402,7 +473,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
     {
         var refunds = await client.FindRefundsAsync(settlement.PaymentId, ct);
         var matching = refunds.Where(r => r.IsAcceptedOf(amountMinor, settlement.Currency)).ToList();
-        if (matching is not [{ Id: { Length: > 0 } earlierId }])
+        if (matching is not [{ Id: { Length: > 0 } }])
         {
             _logger.LogWarning(
                 "Mercado Pago refund {RefundId} of payment {PaymentId} happened earlier, but {Matching} accepted "
@@ -416,7 +487,7 @@ public sealed class MercadoPagoPaymentGateway : PaymentGatewayBase, IPaymentCanc
                 MercadoPagoFailureKind.RefundUnidentified);
         }
 
-        return earlierId;
+        return matching[0];
     }
 
     /// <summary>

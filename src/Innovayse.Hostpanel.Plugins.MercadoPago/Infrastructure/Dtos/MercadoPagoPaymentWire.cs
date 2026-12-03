@@ -11,6 +11,7 @@ namespace Innovayse.Hostpanel.Plugins.MercadoPago.Infrastructure.Dtos;
 /// <param name="TransactionAmount">The amount of the payment in the main unit, a JSON decimal number.</param>
 /// <param name="TransactionAmountRefunded">The total refunded so far in the main unit, a JSON decimal number.</param>
 /// <param name="LiveMode">Whether the payment was made with production credentials.</param>
+/// <param name="StatusDetail">The documented reason behind the status, for example <c>cc_rejected_insufficient_amount</c>.</param>
 internal sealed record MercadoPagoPaymentWire(
     [property: JsonPropertyName("id")] JsonElement? Id,
     [property: JsonPropertyName("status")] string? Status,
@@ -18,4 +19,5 @@ internal sealed record MercadoPagoPaymentWire(
     [property: JsonPropertyName("currency_id")] string? CurrencyId,
     [property: JsonPropertyName("transaction_amount")] JsonElement? TransactionAmount,
     [property: JsonPropertyName("transaction_amount_refunded")] JsonElement? TransactionAmountRefunded,
-    [property: JsonPropertyName("live_mode")] bool? LiveMode);
+    [property: JsonPropertyName("live_mode")] bool? LiveMode,
+    [property: JsonPropertyName("status_detail")] string? StatusDetail = null);

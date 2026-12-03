@@ -79,7 +79,7 @@ public sealed class ReleaseMetadataTests
     }
 
     /// <summary>
-    /// The plugin needs a host of 0.10.0 or later, the first that ships the SDK 3.11.0 members it relies on: on an
+    /// The plugin needs a host of 0.12.0 or later, the first that ships the SDK 3.19.0 members it relies on (the reversed payment state and the refund state capability): on an
     /// older host the plugin type would not load or the SDK call would be missing.
     /// </summary>
     [Fact]
@@ -87,7 +87,8 @@ public sealed class ReleaseMetadataTests
     {
         using var manifest = PluginFiles.ReadManifest();
 
-        Assert.Equal("0.10.0", Text(manifest, "minHostVersion"));
+        Assert.Equal("0.12.0", Text(manifest, "minHostVersion"));
+        Assert.Equal("3.19.0", Text(manifest, "sdkPackageVersion"));
     }
 
     /// <summary>

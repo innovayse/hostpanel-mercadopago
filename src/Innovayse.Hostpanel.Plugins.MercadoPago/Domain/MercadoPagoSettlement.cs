@@ -41,8 +41,34 @@ internal sealed record MercadoPagoSettlement(
     /// <returns>The proof, or <see langword="null"/> when any condition is not met.</returns>
     public static MercadoPagoSettlement? TryCreate(MercadoPagoPayment payment, string requestedId, MercadoPagoMode mode)
     {
-        if (!TookMoney(payment)
-            || payment.Id is not { Length: > 0 } paymentId
+        return TookMoney(payment) ? Prove(payment, requestedId, mode) : null;
+    }
+
+    /// <summary>
+    /// Builds the proof that a payment of the order was taken back by the card issuer (<c>charged_back</c>). It holds
+    /// the same conditions as <see cref="TryCreate"/>, so a charge-back of another order, of the other mode or of an
+    /// amount that does not read exactly never reverses anything.
+    /// </summary>
+    /// <param name="payment">The payment as Mercado Pago reports it.</param>
+    /// <param name="requestedId">The order reference the host asked about.</param>
+    /// <param name="mode">The configured mode, which decides whether the payment must be a production or a test one.</param>
+    /// <returns>The proof, or <see langword="null"/> when the payment was not charged back or a condition is not met.</returns>
+    public static MercadoPagoSettlement? TryCreateReversed(
+        MercadoPagoPayment payment,
+        string requestedId,
+        MercadoPagoMode mode)
+    {
+        return payment.State == MercadoPagoPaymentStatus.ChargedBack ? Prove(payment, requestedId, mode) : null;
+    }
+
+    /// <summary>Checks the conditions both proofs share: the order's own payment, of the mode, in an exact amount.</summary>
+    /// <param name="payment">The payment as Mercado Pago reports it.</param>
+    /// <param name="requestedId">The order reference the host asked about.</param>
+    /// <param name="mode">The configured mode.</param>
+    /// <returns>The proof, or <see langword="null"/> when any condition is not met.</returns>
+    private static MercadoPagoSettlement? Prove(MercadoPagoPayment payment, string requestedId, MercadoPagoMode mode)
+    {
+        if (payment.Id is not { Length: > 0 } paymentId
             || !string.Equals(payment.ExternalReference, requestedId, StringComparison.Ordinal)
             || payment.LiveMode != (mode == MercadoPagoMode.Live)
             || MercadoPagoCurrencies.FromVendor(payment.CurrencyCode) is not { } currency)
