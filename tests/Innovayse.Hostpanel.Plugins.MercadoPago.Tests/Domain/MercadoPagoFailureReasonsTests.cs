@@ -1,4 +1,3 @@
-using Hostpanel.Sdk.Plugins.Enums;
 using Innovayse.Hostpanel.Plugins.MercadoPago.Domain;
 
 namespace Innovayse.Hostpanel.Plugins.MercadoPago.Tests.Domain;
