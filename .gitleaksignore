@@ -1,0 +1,3 @@
+# gitleaks false positives, reviewed: test fixtures with synthetic or documented sample values, PEM marker strings, format samples and character alphabets. No live credential.
+755d413732f1545fea6ceb9356b68abce3de1f4f:tests/Innovayse.Hostpanel.Plugins.MercadoPago.Tests/Application/MercadoPagoRefundTests.cs:generic-api-key:21
+755d413732f1545fea6ceb9356b68abce3de1f4f:tests/Innovayse.Hostpanel.Plugins.MercadoPago.Tests/Domain/MercadoPagoRequestIdsTests.cs:generic-api-key:13
